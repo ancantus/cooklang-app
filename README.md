@@ -86,7 +86,8 @@ cargo check
    - When returning to the recipe list, the app checks GitHub's default-branch
      head in the background. Checks are limited to once every 30 minutes and
      back off from 30 minutes to 6 hours after failures. A changed commit shows
-     an update notice; recipe files are fetched only after tapping Refresh.
+     an update notice and starts a throttled background fetch; tap Refresh to
+     retry immediately if that fetch fails.
    - Press the system BACK key while a recipe is open: the app returns to the recipe list. Press BACK on the list: the app is backgrounded (not closed).
 
 Known emulator quirks (ANRs, screenshot coordinate scaling, typing quirks, the BACK key abort) are documented in [SETUP.md](SETUP.md).

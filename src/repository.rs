@@ -38,7 +38,31 @@ pub enum UpdateCheckResult {
     Updated,
     Unchanged,
     Deferred,
+    FetchDeferred,
     Unavailable,
+}
+
+#[cfg(feature = "app")]
+#[derive(Debug, Clone, Copy)]
+pub struct UpdatePollPolicy {
+    pub check_interval_secs: u64,
+    pub failure_backoff_base_secs: u64,
+    pub failure_backoff_max_secs: u64,
+    pub fetch_backoff_base_secs: u64,
+    pub fetch_backoff_max_secs: u64,
+}
+
+#[cfg(feature = "app")]
+impl Default for UpdatePollPolicy {
+    fn default() -> Self {
+        Self {
+            check_interval_secs: 30 * 60,
+            failure_backoff_base_secs: 30 * 60,
+            failure_backoff_max_secs: 6 * 60 * 60,
+            fetch_backoff_base_secs: 30 * 60,
+            fetch_backoff_max_secs: 6 * 60 * 60,
+        }
+    }
 }
 
 #[cfg(feature = "app")]
@@ -49,6 +73,10 @@ struct UpdateCheckState {
     consumed_head: Option<String>,
     failures: u32,
     next_check_at: u64,
+    #[serde(default)]
+    fetch_failures: u32,
+    #[serde(default)]
+    next_fetch_at: u64,
 }
 
 #[cfg(feature = "app")]
@@ -61,21 +89,23 @@ struct CommitSummary {
 /// Checks are throttled to one per 30 minutes, with exponential backoff after
 /// network or API failures (capped at six hours).
 #[cfg(feature = "app")]
-pub fn check_for_updates(url: &str) -> Result<UpdateCheckResult, String> {
+pub fn check_for_updates(url: &str, policy: UpdatePollPolicy) -> Result<UpdateCheckResult, String> {
     let repository = normalize_github_url(url)?;
     let mut state = load_update_check_state(&repository)?;
     let now = update_check_now();
+    if state.observed_head.is_some() && state.observed_head != state.consumed_head {
+        return Ok(if now < state.next_fetch_at {
+            UpdateCheckResult::FetchDeferred
+        } else {
+            UpdateCheckResult::Updated
+        });
+    }
     if now < state.next_check_at {
-        return Ok(
-            match (
-                state.observed_head.is_some(),
-                state.observed_head == state.consumed_head,
-            ) {
-                (true, false) => UpdateCheckResult::Updated,
-                (true, true) => UpdateCheckResult::Unchanged,
-                (false, _) => UpdateCheckResult::Deferred,
-            },
-        );
+        return Ok(if state.observed_head.is_some() {
+            UpdateCheckResult::Unchanged
+        } else {
+            UpdateCheckResult::Deferred
+        });
     }
 
     let endpoint = format!(
@@ -97,14 +127,14 @@ pub fn check_for_updates(url: &str) -> Result<UpdateCheckResult, String> {
     let response = match request.send() {
         Ok(response) => response,
         Err(_) => {
-            defer_after_failure(&repository, &mut state, now);
+            defer_after_failure(&repository, &mut state, now, policy);
             return Ok(UpdateCheckResult::Unavailable);
         }
     };
     let status = response.status();
     if status == reqwest::StatusCode::NOT_MODIFIED {
         state.failures = 0;
-        state.next_check_at = now + 30 * 60;
+        state.next_check_at = now + policy.check_interval_secs;
         let _ = save_update_check_state(&repository, &state);
         return Ok(if state.observed_head != state.consumed_head {
             UpdateCheckResult::Updated
@@ -113,7 +143,7 @@ pub fn check_for_updates(url: &str) -> Result<UpdateCheckResult, String> {
         });
     }
     if !status.is_success() {
-        defer_after_failure(&repository, &mut state, now);
+        defer_after_failure(&repository, &mut state, now, policy);
         return Ok(UpdateCheckResult::Unavailable);
     }
 
@@ -127,12 +157,12 @@ pub fn check_for_updates(url: &str) -> Result<UpdateCheckResult, String> {
     let commits: Vec<CommitSummary> = match response.json() {
         Ok(commits) => commits,
         Err(_) => {
-            defer_after_failure(&repository, &mut state, now);
+            defer_after_failure(&repository, &mut state, now, policy);
             return Ok(UpdateCheckResult::Unavailable);
         }
     };
     let Some(latest_head) = commits.first().map(|commit| commit.sha.clone()) else {
-        defer_after_failure(&repository, &mut state, now);
+        defer_after_failure(&repository, &mut state, now, policy);
         return Ok(UpdateCheckResult::Unavailable);
     };
     let is_first_observation = state.observed_head.is_none();
@@ -141,7 +171,7 @@ pub fn check_for_updates(url: &str) -> Result<UpdateCheckResult, String> {
         state.consumed_head = Some(latest_head);
     }
     state.failures = 0;
-    state.next_check_at = now + 30 * 60;
+    state.next_check_at = now + policy.check_interval_secs;
     let changed = state.observed_head != state.consumed_head;
     save_update_check_state(&repository, &state)?;
     Ok(if changed {
@@ -161,15 +191,41 @@ pub fn mark_update_seen(url: &str) {
         return;
     };
     state.consumed_head = state.observed_head.clone();
+    state.fetch_failures = 0;
+    state.next_fetch_at = 0;
+    let _ = save_update_check_state(&repository, &state);
+}
+
+/// Record a failed background fetch and schedule the next attempt with backoff.
+#[cfg(feature = "app")]
+pub fn defer_update_fetch(url: &str, policy: UpdatePollPolicy) {
+    let Ok(repository) = normalize_github_url(url) else {
+        return;
+    };
+    let Ok(mut state) = load_update_check_state(&repository) else {
+        return;
+    };
+    state.fetch_failures = state.fetch_failures.saturating_add(1).min(5);
+    let delay = policy
+        .fetch_backoff_base_secs
+        .saturating_mul(1u64 << state.fetch_failures.saturating_sub(1))
+        .min(policy.fetch_backoff_max_secs);
+    state.next_fetch_at = update_check_now().saturating_add(delay);
     let _ = save_update_check_state(&repository, &state);
 }
 
 #[cfg(feature = "app")]
-fn defer_after_failure(repository: &GithubRepository, state: &mut UpdateCheckState, now: u64) {
+fn defer_after_failure(
+    repository: &GithubRepository,
+    state: &mut UpdateCheckState,
+    now: u64,
+    policy: UpdatePollPolicy,
+) {
     state.failures = state.failures.saturating_add(1).min(5);
-    let delay = (30 * 60u64)
+    let delay = policy
+        .failure_backoff_base_secs
         .saturating_mul(1u64 << (state.failures - 1))
-        .min(6 * 60 * 60);
+        .min(policy.failure_backoff_max_secs);
     state.next_check_at = now + delay;
     let _ = save_update_check_state(repository, state);
 }
