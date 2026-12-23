@@ -32,6 +32,188 @@ pub struct Collection {
     pub recipes: Vec<RecipeFile>,
 }
 
+#[cfg(feature = "app")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateCheckResult {
+    Updated,
+    Unchanged,
+    Deferred,
+    Unavailable,
+}
+
+#[cfg(feature = "app")]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+struct UpdateCheckState {
+    etag: Option<String>,
+    observed_head: Option<String>,
+    consumed_head: Option<String>,
+    failures: u32,
+    next_check_at: u64,
+}
+
+#[cfg(feature = "app")]
+#[derive(serde::Deserialize)]
+struct CommitSummary {
+    sha: String,
+}
+
+/// Check GitHub's current default-branch head without fetching repository data.
+/// Checks are throttled to one per 30 minutes, with exponential backoff after
+/// network or API failures (capped at six hours).
+#[cfg(feature = "app")]
+pub fn check_for_updates(url: &str) -> Result<UpdateCheckResult, String> {
+    let repository = normalize_github_url(url)?;
+    let mut state = load_update_check_state(&repository)?;
+    let now = update_check_now();
+    if now < state.next_check_at {
+        return Ok(
+            match (
+                state.observed_head.is_some(),
+                state.observed_head == state.consumed_head,
+            ) {
+                (true, false) => UpdateCheckResult::Updated,
+                (true, true) => UpdateCheckResult::Unchanged,
+                (false, _) => UpdateCheckResult::Deferred,
+            },
+        );
+    }
+
+    let endpoint = format!(
+        "https://api.github.com/repos/{}/{}/commits?per_page=1",
+        repository.owner, repository.name
+    );
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .build()
+        .map_err(|error| error.to_string())?;
+    let mut request = client
+        .get(endpoint)
+        .header("Accept", "application/vnd.github+json")
+        .header("User-Agent", "cooklang-client-android");
+    if let Some(etag) = state.etag.as_ref() {
+        request = request.header(reqwest::header::IF_NONE_MATCH, etag);
+    }
+
+    let response = match request.send() {
+        Ok(response) => response,
+        Err(_) => {
+            defer_after_failure(&repository, &mut state, now);
+            return Ok(UpdateCheckResult::Unavailable);
+        }
+    };
+    let status = response.status();
+    if status == reqwest::StatusCode::NOT_MODIFIED {
+        state.failures = 0;
+        state.next_check_at = now + 30 * 60;
+        let _ = save_update_check_state(&repository, &state);
+        return Ok(if state.observed_head != state.consumed_head {
+            UpdateCheckResult::Updated
+        } else {
+            UpdateCheckResult::Unchanged
+        });
+    }
+    if !status.is_success() {
+        defer_after_failure(&repository, &mut state, now);
+        return Ok(UpdateCheckResult::Unavailable);
+    }
+
+    if let Some(etag) = response
+        .headers()
+        .get(reqwest::header::ETAG)
+        .and_then(|value| value.to_str().ok())
+    {
+        state.etag = Some(etag.to_owned());
+    }
+    let commits: Vec<CommitSummary> = match response.json() {
+        Ok(commits) => commits,
+        Err(_) => {
+            defer_after_failure(&repository, &mut state, now);
+            return Ok(UpdateCheckResult::Unavailable);
+        }
+    };
+    let Some(latest_head) = commits.first().map(|commit| commit.sha.clone()) else {
+        defer_after_failure(&repository, &mut state, now);
+        return Ok(UpdateCheckResult::Unavailable);
+    };
+    let is_first_observation = state.observed_head.is_none();
+    state.observed_head = Some(latest_head.clone());
+    if is_first_observation {
+        state.consumed_head = Some(latest_head);
+    }
+    state.failures = 0;
+    state.next_check_at = now + 30 * 60;
+    let changed = state.observed_head != state.consumed_head;
+    save_update_check_state(&repository, &state)?;
+    Ok(if changed {
+        UpdateCheckResult::Updated
+    } else {
+        UpdateCheckResult::Unchanged
+    })
+}
+
+/// Mark the latest observed commit as included after a successful manual refresh.
+#[cfg(feature = "app")]
+pub fn mark_update_seen(url: &str) {
+    let Ok(repository) = normalize_github_url(url) else {
+        return;
+    };
+    let Ok(mut state) = load_update_check_state(&repository) else {
+        return;
+    };
+    state.consumed_head = state.observed_head.clone();
+    let _ = save_update_check_state(&repository, &state);
+}
+
+#[cfg(feature = "app")]
+fn defer_after_failure(repository: &GithubRepository, state: &mut UpdateCheckState, now: u64) {
+    state.failures = state.failures.saturating_add(1).min(5);
+    let delay = (30 * 60u64)
+        .saturating_mul(1u64 << (state.failures - 1))
+        .min(6 * 60 * 60);
+    state.next_check_at = now + delay;
+    let _ = save_update_check_state(repository, state);
+}
+
+#[cfg(feature = "app")]
+fn update_check_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+#[cfg(feature = "app")]
+fn update_check_path(repository: &GithubRepository) -> Result<PathBuf, String> {
+    Ok(app_data_dir()?
+        .join("update-checks")
+        .join(&repository.owner)
+        .join(format!("{}.json", repository.name)))
+}
+
+#[cfg(feature = "app")]
+fn load_update_check_state(repository: &GithubRepository) -> Result<UpdateCheckState, String> {
+    let path = update_check_path(repository)?;
+    if !path.is_file() {
+        return Ok(UpdateCheckState::default());
+    }
+    let contents = fs::read_to_string(path).map_err(|error| error.to_string())?;
+    serde_json::from_str(&contents).map_err(|error| error.to_string())
+}
+
+#[cfg(feature = "app")]
+fn save_update_check_state(
+    repository: &GithubRepository,
+    state: &UpdateCheckState,
+) -> Result<(), String> {
+    let path = update_check_path(repository)?;
+    fs::create_dir_all(path.parent().expect("update-check path has parent"))
+        .map_err(|error| error.to_string())?;
+    let temporary = path.with_extension("tmp");
+    let contents = serde_json::to_vec(state).map_err(|error| error.to_string())?;
+    fs::write(&temporary, contents).map_err(|error| error.to_string())?;
+    fs::rename(temporary, path).map_err(|error| error.to_string())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct GithubRepository {
     url: String,
