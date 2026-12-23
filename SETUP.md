@@ -13,7 +13,13 @@ Recorded on 2026-11-15 for Fedora Linux 44 (x86_64). Project-local configuration
 - Android NDK 25.2.9519653 and CMake 3.22.1
 - Android Emulator 37.3.10, platform-tools 37.0.3, and Android 35 Google APIs x86_64 system image
 - AVD `Cooklang_API_35` (Pixel 8 profile)
-- Eclipse Temurin JDK 17.0.21.1 at `~/.jdks/java-17-temurin-jdk` (extracted from the Adoptium tarball; Fedora 45 ships no Java 17/21 packages, and its OpenJDK 25 is a JRE without `javac`, which Gradle cannot use). Java 17 is still the version the generated project requires: `dx` 0.7.12's template pins AGP 8.7.0 / Kotlin 2.0.20 / compileSdk 34, unchanged from 0.7.10 — revisit the JDK only when `dx` bumps its template.
+- Eclipse Temurin JDK 17.0.21.1 at `/usr/lib/jvm/java-17-temurin-jdk`, installed systemwide from Adoptium's RPM repository (Fedora 45 ships no Java 17/21 packages, and its OpenJDK 25 is a JRE without `javac`, which Gradle cannot use):
+  ```sh
+  sudo dnf install -y adoptium-temurin-java-repository
+  sudo dnf config-manager enable adoptium-temurin-java-repository
+  sudo dnf install -y temurin-17-jdk
+  ```
+  Java 17 is still the version the generated project requires: `dx` 0.7.12's template pins AGP 8.7.0 / Kotlin 2.0.20 / compileSdk 34, unchanged from 0.7.10 — revisit the JDK only when `dx` bumps its template.
 
 Rust was installed with rustup's official installer, and `dx` with Dioxus' official installer. Google's command-line tools archive `commandlinetools-linux-15859902_latest.zip` was unpacked into the SDK directory. The Android SDK licenses were accepted for this development setup.
 
@@ -187,7 +193,8 @@ dx --version
 # https://dioxuslabs.com/install.sh). A dx update may regenerate the
 # Android template with newer Gradle/AGP/Kotlin pins (see below).
 
-# JDK (dx's template requires Java 17 — see above)
+# JDK (dx's template requires Java 17 — see above; systemwide Adoptium RPM,
+# updated by: sudo dnf update temurin-17-jdk)
 java -version
 # Latest 17 patch: the redirect target of
 #   curl -sI -L https://api.adoptium.net/v3/binary/latest/17/ga/linux/x64/jdk/hotspot/normal/eclipse
