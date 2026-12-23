@@ -20,6 +20,7 @@ struct BrowserState {
     update_available: bool,
     update_checking: bool,
     list_check_started: bool,
+    refresh_generation: u64,
 }
 
 impl BrowserState {
@@ -447,8 +448,8 @@ fn CollectionBrowser(
                 p { class: "repository-path", "{collection.url}" }
             }
             div { class: "collection-actions",
-                button { class: "secondary-button", onclick: move |event| on_refresh.call(event), disabled: loading || update_checking,
-                    if loading { "Refreshing…" } else if update_checking { "Checking…" } else { "Refresh" }
+                button { class: "secondary-button", onclick: move |event| on_refresh.call(event), disabled: loading,
+                    if loading { "Refreshing…" } else { "Refresh" }
                 }
                 button { class: "quiet-button", onclick: move |event| on_disconnect.call(event), disabled: loading, "Disconnect" }
             }
@@ -928,6 +929,9 @@ fn connect_collection(state: Signal<BrowserState>) {
 }
 
 fn refresh_collection(state: Signal<BrowserState>) {
+    if state.read().loading {
+        return;
+    }
     let Some(url) = state
         .read()
         .collection
@@ -956,6 +960,7 @@ fn check_collection_updates(mut state: Signal<BrowserState>) {
         return;
     }
     state.with_mut(|state| state.update_checking = true);
+    let refresh_generation = state.read().refresh_generation;
     let (sender, receiver) = futures_channel::oneshot::channel();
     let check_url = url.clone();
     std::thread::spawn(move || {
@@ -968,6 +973,10 @@ fn check_collection_updates(mut state: Signal<BrowserState>) {
         let result = receiver.await;
         match result {
             Ok(Ok(repository::UpdateCheckResult::Updated)) => {
+                if state.read().refresh_generation != refresh_generation || state.read().loading {
+                    state.with_mut(|state| state.update_checking = false);
+                    return;
+                }
                 state.with_mut(|state| {
                     state.update_checking = false;
                     state.stale = true;
@@ -1010,10 +1019,18 @@ fn run_collection_operation(
     mut state: Signal<BrowserState>,
     operation: impl FnOnce() -> Result<Collection, String> + Send + 'static,
 ) {
-    state.with_mut(|state| {
+    let started = state.with_mut(|state| {
+        if state.loading {
+            return false;
+        }
         state.loading = true;
+        state.refresh_generation = state.refresh_generation.wrapping_add(1);
         state.error = None;
+        true
     });
+    if !started {
+        return;
+    }
     let (sender, receiver) = futures_channel::oneshot::channel();
     std::thread::spawn(move || {
         let result = operation();
