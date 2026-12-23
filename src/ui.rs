@@ -17,6 +17,9 @@ struct BrowserState {
     loading: bool,
     stale: bool,
     error: Option<String>,
+    update_available: bool,
+    update_checking: bool,
+    list_check_started: bool,
 }
 
 impl BrowserState {
@@ -336,10 +339,16 @@ pub fn App() -> Element {
                         search: snapshot.search.clone(),
                         loading: snapshot.loading,
                         stale: snapshot.stale,
+                        update_available: snapshot.update_available,
+                        update_checking: snapshot.update_checking,
                         on_search: move |value| state.write().search = value,
                         on_refresh: move |_| refresh_collection(state),
                         on_disconnect: move |_| disconnect_collection(state),
-                        on_select: move |path| state.write().selected_recipe = Some(path),
+                        on_select: move |path| state.with_mut(|state| {
+                            state.selected_recipe = Some(path);
+                            state.list_check_started = false;
+                        }),
+                        on_check_updates: move |_| check_collection_updates(state),
                     }
                 }
             } else {
@@ -398,11 +407,16 @@ fn CollectionBrowser(
     search: String,
     loading: bool,
     stale: bool,
+    update_available: bool,
+    update_checking: bool,
     on_search: EventHandler<String>,
     on_refresh: EventHandler<MouseEvent>,
     on_disconnect: EventHandler<MouseEvent>,
     on_select: EventHandler<PathBuf>,
+    on_check_updates: EventHandler<()>,
 ) -> Element {
+    use_effect(move || on_check_updates.call(()));
+
     let query = search.trim().to_lowercase();
     let recipes = collection
         .recipes
@@ -433,8 +447,8 @@ fn CollectionBrowser(
                 p { class: "repository-path", "{collection.url}" }
             }
             div { class: "collection-actions",
-                button { class: "secondary-button", onclick: move |event| on_refresh.call(event), disabled: loading,
-                    if loading { "Refreshing…" } else { "Refresh" }
+                button { class: "secondary-button", onclick: move |event| on_refresh.call(event), disabled: loading || update_checking,
+                    if loading { "Refreshing…" } else if update_checking { "Checking…" } else { "Refresh" }
                 }
                 button { class: "quiet-button", onclick: move |event| on_disconnect.call(event), disabled: loading, "Disconnect" }
             }
@@ -443,7 +457,11 @@ fn CollectionBrowser(
         if stale {
             section { class: "notice notice-stale",
                 span { class: "status-dot" }
-                p { "Showing the last saved collection. Refresh to check for updates." }
+                p {
+                    if update_available { "New changes are available. Tap Refresh to update your recipes." }
+                    else if update_checking { "Checking GitHub for updates…" }
+                    else { "Showing the last saved collection. Refresh to check for updates." }
+                }
             }
         }
 
@@ -920,6 +938,50 @@ fn refresh_collection(state: Signal<BrowserState>) {
     run_collection_operation(state, move || repository::connect_or_refresh(&url));
 }
 
+fn check_collection_updates(mut state: Signal<BrowserState>) {
+    if state.read().list_check_started {
+        return;
+    }
+    state.with_mut(|state| state.list_check_started = true);
+    let Some(url) = state
+        .read()
+        .collection
+        .as_ref()
+        .map(|collection| collection.url.clone())
+    else {
+        return;
+    };
+    if state.read().update_checking {
+        return;
+    }
+    state.with_mut(|state| state.update_checking = true);
+    let (sender, receiver) = futures_channel::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(repository::check_for_updates(&url));
+    });
+    spawn(async move {
+        let result = receiver.await;
+        state.with_mut(|state| {
+            state.update_checking = false;
+            match result {
+                Ok(Ok(repository::UpdateCheckResult::Updated)) => {
+                    state.stale = true;
+                    state.update_available = true;
+                    state.error = None;
+                }
+                Ok(Ok(repository::UpdateCheckResult::Unchanged)) => {
+                    state.stale = false;
+                    state.update_available = false;
+                }
+                Ok(Ok(repository::UpdateCheckResult::Deferred))
+                | Ok(Ok(repository::UpdateCheckResult::Unavailable))
+                | Ok(Err(_))
+                | Err(_) => {}
+            }
+        });
+    });
+}
+
 fn run_collection_operation(
     mut state: Signal<BrowserState>,
     operation: impl FnOnce() -> Result<Collection, String> + Send + 'static,
@@ -930,7 +992,11 @@ fn run_collection_operation(
     });
     let (sender, receiver) = futures_channel::oneshot::channel();
     std::thread::spawn(move || {
-        let _ = sender.send(operation());
+        let result = operation();
+        if let Ok(collection) = &result {
+            repository::mark_update_seen(&collection.url);
+        }
+        let _ = sender.send(result);
     });
     spawn(async move {
         match receiver.await {
@@ -940,6 +1006,7 @@ fn run_collection_operation(
                 state.selected_recipe = None;
                 state.loading = false;
                 state.stale = false;
+                state.update_available = false;
                 state.error = None;
             }),
             Ok(Err(error)) => state.with_mut(|state| {
