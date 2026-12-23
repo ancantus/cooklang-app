@@ -458,7 +458,8 @@ fn CollectionBrowser(
             section { class: "notice notice-stale",
                 span { class: "status-dot" }
                 p {
-                    if update_available { "New changes are available. Tap Refresh to update your recipes." }
+                    if loading && update_available { "New changes found. Downloading recipes…" }
+                    else if update_available { "New changes are available. Tap Refresh to update your recipes." }
                     else if update_checking { "Checking GitHub for updates…" }
                     else { "Showing the last saved collection. Refresh to check for updates." }
                 }
@@ -956,29 +957,52 @@ fn check_collection_updates(mut state: Signal<BrowserState>) {
     }
     state.with_mut(|state| state.update_checking = true);
     let (sender, receiver) = futures_channel::oneshot::channel();
+    let check_url = url.clone();
     std::thread::spawn(move || {
-        let _ = sender.send(repository::check_for_updates(&url));
+        let _ = sender.send(repository::check_for_updates(
+            &check_url,
+            repository::UpdatePollPolicy::default(),
+        ));
     });
     spawn(async move {
         let result = receiver.await;
-        state.with_mut(|state| {
-            state.update_checking = false;
-            match result {
-                Ok(Ok(repository::UpdateCheckResult::Updated)) => {
+        match result {
+            Ok(Ok(repository::UpdateCheckResult::Updated)) => {
+                state.with_mut(|state| {
+                    state.update_checking = false;
                     state.stale = true;
                     state.update_available = true;
                     state.error = None;
-                }
-                Ok(Ok(repository::UpdateCheckResult::Unchanged)) => {
-                    state.stale = false;
-                    state.update_available = false;
-                }
-                Ok(Ok(repository::UpdateCheckResult::Deferred))
-                | Ok(Ok(repository::UpdateCheckResult::Unavailable))
-                | Ok(Err(_))
-                | Err(_) => {}
+                });
+                let fetch_url = url.clone();
+                run_collection_operation(state, move || {
+                    let result = repository::connect_or_refresh(&fetch_url);
+                    if result.is_err() {
+                        repository::defer_update_fetch(
+                            &fetch_url,
+                            repository::UpdatePollPolicy::default(),
+                        );
+                    }
+                    result
+                });
             }
-        });
+            Ok(Ok(repository::UpdateCheckResult::FetchDeferred)) => state.with_mut(|state| {
+                state.update_checking = false;
+                state.stale = true;
+                state.update_available = true;
+            }),
+            Ok(Ok(repository::UpdateCheckResult::Unchanged)) => state.with_mut(|state| {
+                state.update_checking = false;
+                state.stale = false;
+                state.update_available = false;
+            }),
+            Ok(Ok(repository::UpdateCheckResult::Deferred))
+            | Ok(Ok(repository::UpdateCheckResult::Unavailable))
+            | Ok(Err(_))
+            | Err(_) => state.with_mut(|state| {
+                state.update_checking = false;
+            }),
+        }
     });
 }
 
