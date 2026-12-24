@@ -15,8 +15,14 @@ Recorded on 2026-11-15 for Fedora Linux 44 (x86_64). Project-local configuration
 - AVD `Cooklang_API_35` (Pixel 8 profile)
 - Eclipse Temurin JDK 17.0.21.1 at `/usr/lib/jvm/java-17-temurin-jdk`, installed systemwide from Adoptium's RPM repository (Fedora 45 ships no Java 17/21 packages, and its OpenJDK 25 is a JRE without `javac`, which Gradle cannot use):
   ```sh
-  sudo dnf install -y adoptium-temurin-java-repository
-  sudo dnf config-manager enable adoptium-temurin-java-repository
+  sudo tee /etc/yum.repos.d/adoptium.repo <<'EOF'
+  [Adoptium]
+  name=Adoptium
+  baseurl=https://packages.adoptium.net/artifactory/rpm/fedora/$releasever/$basearch
+  enabled=1
+  gpgcheck=1
+  gpgkey=https://packages.adoptium.net/artifactory/api/gpg/key/public
+  EOF
   sudo dnf install -y temurin-17-jdk
   ```
   Java 17 is still the version the generated project requires: `dx` 0.7.12's template pins AGP 8.7.0 / Kotlin 2.0.20 / compileSdk 34, unchanged from 0.7.10 — revisit the JDK only when `dx` bumps its template.
