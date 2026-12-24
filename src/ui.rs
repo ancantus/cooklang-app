@@ -21,6 +21,10 @@ struct BrowserState {
     update_checking: bool,
     list_check_started: bool,
     refresh_generation: u64,
+    github_signed_in: bool,
+    auth_code: Option<String>,
+    auth_url: Option<String>,
+    auth_loading: bool,
 }
 
 impl BrowserState {
@@ -32,7 +36,10 @@ impl BrowserState {
                 stale: true,
                 ..Self::default()
             },
-            Ok(None) => Self::default(),
+            Ok(None) => Self {
+                github_signed_in: repository::github_authenticated(),
+                ..Self::default()
+            },
             Err(error) => Self {
                 error: Some(error),
                 ..Self::default()
@@ -356,8 +363,14 @@ pub fn App() -> Element {
                 RepositorySetup {
                     input: snapshot.repository_input.clone(),
                     loading: snapshot.loading,
+                    github_signed_in: snapshot.github_signed_in,
+                    auth_code: snapshot.auth_code.clone(),
+                    auth_url: snapshot.auth_url.clone(),
+                    auth_loading: snapshot.auth_loading,
                     on_input: move |value| state.write().repository_input = value,
                     on_connect: move |_| connect_collection(state),
+                    on_auth: move |_| start_github_sign_in(state),
+                    on_sign_out: move |_| sign_out_github(state),
                 }
             }
         }
@@ -372,14 +385,39 @@ pub fn App() -> Element {
 fn RepositorySetup(
     input: String,
     loading: bool,
+    github_signed_in: bool,
+    auth_code: Option<String>,
+    auth_url: Option<String>,
+    auth_loading: bool,
     on_input: EventHandler<String>,
     on_connect: EventHandler<()>,
+    on_auth: EventHandler<()>,
+    on_sign_out: EventHandler<()>,
 ) -> Element {
     rsx! {
         section { class: "welcome-card",
             span { class: "section-label", "YOUR COOKBOOK" }
             h2 { "Bring your recipes together." }
-            p { class: "muted-copy", "Connect a public GitHub repository to browse your Cooklang recipes." }
+            p { class: "muted-copy", "Connect a GitHub repository to browse your Cooklang recipes." }
+            div { class: "connect-form",
+                if github_signed_in {
+                    p { class: "helper-copy", "GitHub is connected. Private repositories you can access are supported." }
+                    button { class: "quiet-button", r#type: "button", onclick: move |_| on_sign_out.call(()), "Sign out of GitHub" }
+                } else {
+                    button { class: "secondary-button", r#type: "button", disabled: auth_loading,
+                        onclick: move |_| on_auth.call(()),
+                        if auth_loading { "Starting GitHub sign-in…" } else { "Sign in with GitHub" }
+                    }
+                }
+                if let Some(code) = auth_code.as_ref() {
+                    p { class: "helper-copy", "Enter this code on GitHub: " }
+                    strong { class: "oauth-code", "{code}" }
+                    if let Some(url) = auth_url.as_ref() {
+                        a { href: "{url}", target: "_blank", "Open GitHub authorization" }
+                    }
+                    p { class: "helper-copy", "This screen will finish sign-in automatically after you approve access." }
+                }
+            }
             form { class: "connect-form", onsubmit: move |event| { event.prevent_default(); on_connect.call(()); },
                 label { r#for: "repository-url", "GitHub repository" }
                 input {
@@ -396,7 +434,7 @@ fn RepositorySetup(
                 button { class: "primary-button", r#type: "submit", disabled: loading || input.trim().is_empty(),
                     if loading { "Connecting…" } else { "Connect repository" }
                 }
-                p { class: "helper-copy", "Your checkout stays on this device. Public repositories are supported in this prototype." }
+                p { class: "helper-copy", "Public repositories work without sign-in. Sign in to access private repositories." }
             }
         }
     }
@@ -928,6 +966,72 @@ fn connect_collection(state: Signal<BrowserState>) {
     run_collection_operation(state, move || repository::connect_or_refresh(&url));
 }
 
+fn start_github_sign_in(mut state: Signal<BrowserState>) {
+    state.with_mut(|state| {
+        state.auth_loading = true;
+        state.auth_code = None;
+        state.error = None;
+    });
+    let (sender, receiver) = futures_channel::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(cooklang_client::auth::start_device_authorization());
+    });
+    spawn(async move {
+        match receiver.await {
+            Ok(Ok(authorization)) => {
+                let device = authorization.clone();
+                state.with_mut(|state| {
+                    state.auth_loading = false;
+                    state.auth_code = Some(authorization.user_code);
+                    state.auth_url = Some(authorization.verification_uri);
+                });
+                let (sender, receiver) = futures_channel::oneshot::channel();
+                std::thread::spawn(move || {
+                    let _ = sender.send(cooklang_client::auth::poll_until_authorized(device));
+                });
+                spawn(async move {
+                    match receiver.await {
+                        Ok(Ok(_)) => state.with_mut(|state| {
+                            state.github_signed_in = true;
+                            state.auth_code = None;
+                            state.auth_url = None;
+                            state.error = None;
+                        }),
+                        Ok(Err(error)) => state.with_mut(|state| {
+                            state.auth_code = None;
+                            state.auth_url = None;
+                            state.error = Some(error);
+                        }),
+                        Err(_) => state.with_mut(|state| {
+                            state.auth_code = None;
+                            state.auth_url = None;
+                            state.error = Some("GitHub sign-in could not be completed.".to_owned());
+                        }),
+                    }
+                });
+            }
+            Ok(Err(error)) => state.with_mut(|state| {
+                state.auth_loading = false;
+                state.error = Some(error);
+            }),
+            Err(_) => state.with_mut(|state| {
+                state.auth_loading = false;
+                state.error = Some("GitHub sign-in could not be started.".to_owned());
+            }),
+        }
+    });
+}
+
+fn sign_out_github(mut state: Signal<BrowserState>) {
+    match cooklang_client::auth::sign_out() {
+        Ok(()) => state.with_mut(|state| {
+            state.github_signed_in = false;
+            state.error = None;
+        }),
+        Err(error) => state.write().error = Some(error),
+    }
+}
+
 fn refresh_collection(state: Signal<BrowserState>) {
     if state.read().loading {
         return;
@@ -1083,7 +1187,10 @@ fn disconnect_collection(mut state: Signal<BrowserState>) {
     });
     spawn(async move {
         match receiver.await {
-            Ok(Ok(())) => state.set(BrowserState::default()),
+            Ok(Ok(())) => state.set(BrowserState {
+                github_signed_in: repository::github_authenticated(),
+                ..BrowserState::default()
+            }),
             Ok(Err(error)) => state.with_mut(|state| {
                 state.loading = false;
                 state.error = Some(error);
