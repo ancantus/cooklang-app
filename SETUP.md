@@ -169,9 +169,13 @@ A physical Android device is another option: enable Developer options and USB de
   keyboard).
 - Unit tests exist for the repository logic (`src/repository.rs`,
   exposed through `src/lib.rs`). Run them on the host with
-  `cargo test --no-default-features`; plain `cargo test` compiles the
-  Dioxus app for the host too and needs glib/gtk development headers that
-  are not installed on this machine.
+  `cargo test --no-default-features`. This is an Android-only app: plain
+  `cargo test`/`cargo check`/`cargo build` (default features) compiles the
+  Dioxus desktop (WebKitGTK) tree for the host and fails with pkg-config
+  errors for glib/gtk/webkit headers. That is expected — do not install
+  system headers to chase it and do not report it as a build failure. The
+  app binary is built only for Android via `dx bundle --android` (after
+  `source ./android-env.sh`); `src/ui.rs` compiles as part of that build.
 
 ## Checking for updates
 

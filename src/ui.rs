@@ -662,9 +662,19 @@ fn RecipeDetail(recipe: Option<RecipeFile>, on_back: EventHandler<MouseEvent>) -
                 for section in parsed.sections.iter() {
                     for content in section.content.iter() {
                         if let Content::Text(text) = content {
-                            aside { class: "recipe-note",
-                                span { class: "note-label", "NOTE" }
-                                p { "{text}" }
+                            if !text.trim().is_empty() {
+                                aside { class: "recipe-note",
+                                    span { class: "note-label", "NOTE" }
+                                    p {
+                                        for segment in note_segments(text) {
+                                            if let NoteSegment::Link { href, label } = &segment {
+                                                a { href: href.clone(), "{label}" }
+                                            } else if let NoteSegment::Text(value) = &segment {
+                                                "{value}"
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -776,6 +786,206 @@ fn render_item_fragment(recipe: &Recipe, item: &Item) -> String {
             .map(ToString::to_string)
             .unwrap_or_default(),
         Item::Timer { .. } => String::new(),
+    }
+}
+
+/// Render a text-block (`>`) note as readable prose.
+///
+/// `cooklang-rs` returns text blocks as raw strings: unlike steps, it does
+/// not tokenise components inside them, so interpolating the string
+/// verbatim leaks Cooklang markup (e.g. `@?sesame oil{1%tsp}`) into the UI.
+/// Rewrite well-formed `@ingredient{qty}`, `#cookware{qty}` and `~timer{qty}`
+/// components inline as "quantity name" (`2 tbsp pineapple juice`), leaving
+/// everything else untouched — including literal `@` in emails or URLs,
+/// which have no `{...}` quantity and are never mid-word matches.
+fn render_note_text(text: &str) -> String {
+    let mut rendered = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(pos) = rest.find(['@', '#', '~']) {
+        let (before, from_sigil) = rest.split_at(pos);
+        let sigil_len = from_sigil.chars().next().unwrap().len_utf8();
+        // A sigil glued to a word character belongs to that word
+        // (an email address or URL), not to a component.
+        let mid_word = before
+            .chars()
+            .last()
+            .is_some_and(|ch| ch.is_alphanumeric() || ch == '_');
+        match (!mid_word)
+            .then(|| parse_note_component(from_sigil))
+            .flatten()
+        {
+            Some((replacement, consumed)) => {
+                rendered.push_str(before);
+                rendered.push_str(&replacement);
+                rest = &from_sigil[consumed..];
+            }
+            None => {
+                rendered.push_str(before);
+                rendered.push_str(&from_sigil[..sigil_len]);
+                rest = &from_sigil[sigil_len..];
+            }
+        }
+    }
+    rendered.push_str(rest);
+    rendered
+}
+
+/// Parse one braced component at the start of `source` (which begins with
+/// `@`, `#` or `~`), returning its plain-text form and the byte length
+/// consumed, or `None` when the sigil is not a well-formed component.
+fn parse_note_component(source: &str) -> Option<(String, usize)> {
+    let mut chars = source.char_indices().peekable();
+    let (_, sigil) = chars.next()?;
+    let mut index = sigil.len_utf8();
+    // Skip modifiers (`?` optional, `@` recipe, `&` reference, `+`/`-`)
+    // and an intermediate reference's `(...)` data, as step parsing does.
+    if sigil != '~' {
+        while let Some(&(_, ch)) = chars.peek() {
+            if matches!(ch, '?' | '@' | '&' | '+' | '-') {
+                index += ch.len_utf8();
+                chars.next();
+            } else {
+                break;
+            }
+        }
+        if source[index..].starts_with('(') {
+            index += source[index..].find(')')? + 1;
+        }
+    }
+
+    let brace = source[index..].find('{')? + index;
+    let name = source[index..brace].trim();
+    // Reject sentence punctuation, brackets and other sigils: a real
+    // component name runs up to `{` without them, and anything else is
+    // prose that happens to contain a sigil and a later brace.
+    if name.len() > 80
+        || name.chars().any(|ch| {
+            matches!(
+                ch,
+                '.' | ',' | ';' | ':' | '!' | '?' | '(' | ')' | '[' | ']' | '@' | '#' | '~' | '\n'
+            )
+        })
+    {
+        return None;
+    }
+    let close = source[brace..].find('}')? + brace;
+    let quantity = source[brace + 1..close].trim();
+    if quantity.contains(['{', '\n']) {
+        return None;
+    }
+
+    // An alias (`name|alias`) is the display name, mirroring steps.
+    let name = name
+        .split_once('|')
+        .map(|(name, alias)| {
+            let alias = alias.trim();
+            if alias.is_empty() { name.trim() } else { alias }
+        })
+        .unwrap_or(name);
+    if name.is_empty() && sigil != '~' {
+        return None;
+    }
+
+    let (value, unit) = match quantity.split_once('%') {
+        Some((value, unit)) => (value.trim(), unit.trim()),
+        None => (quantity, ""),
+    };
+    let quantity = match (value.is_empty(), unit.is_empty()) {
+        (false, false) => format!("{value} {unit}"),
+        (false, true) => value.to_owned(),
+        (true, false) => unit.to_owned(),
+        (true, true) => String::new(),
+    };
+    let replacement = match (quantity.is_empty(), name.is_empty()) {
+        (true, _) => name.to_owned(),
+        (false, true) => quantity,
+        (false, false) => format!("{quantity} {name}"),
+    };
+    if replacement.is_empty() {
+        return None;
+    }
+    Some((replacement, close + 1))
+}
+
+/// One fragment of a rendered note: plain prose or a collapsed link.
+#[derive(Debug, PartialEq)]
+enum NoteSegment {
+    Text(String),
+    Link { href: String, label: String },
+}
+
+/// Split a rendered note into prose and clickable links.
+///
+/// URLs are collapsed to their base (just the host, e.g.
+/// `nutrition.va.gov/…`) because the full run-on URL is unreadable in a
+/// note; the segment's `href` keeps the complete URL.
+/// Trailing sentence punctuation and the closing paren of a parenthesised
+/// citation `(https://…)` stay in the surrounding prose, not the link.
+fn note_segments(text: &str) -> Vec<NoteSegment> {
+    let rendered = render_note_text(text);
+    let mut segments = Vec::new();
+    let mut rest = rendered.as_str();
+    while let Some((start, scheme_len)) = ["https://", "http://"]
+        .iter()
+        .filter_map(|scheme| rest.find(scheme).map(|pos| (pos, scheme.len())))
+        .min()
+    {
+        let after_scheme = start + scheme_len;
+        let mut end = rest[start..]
+            .find(|ch: char| ch.is_whitespace() || matches!(ch, '"' | '\'' | '<' | '>'))
+            .map(|offset| start + offset)
+            .unwrap_or(rest.len());
+        while end > after_scheme {
+            let candidate = &rest[start..end];
+            let Some(last) = candidate.chars().last() else {
+                break;
+            };
+            let unmatched_paren =
+                last == ')' && candidate.matches(')').count() > candidate.matches('(').count();
+            if matches!(last, '.' | ',' | ';' | ':' | '!' | '?') || unmatched_paren {
+                end -= last.len_utf8();
+            } else {
+                break;
+            }
+        }
+        if end <= after_scheme {
+            // A bare scheme is not a link; keep it as prose and move on.
+            segments.push(NoteSegment::Text(rest[..after_scheme].to_owned()));
+            rest = &rest[after_scheme..];
+            continue;
+        }
+        if start > 0 {
+            segments.push(NoteSegment::Text(rest[..start].to_owned()));
+        }
+        let href = rest[start..end].to_owned();
+        segments.push(NoteSegment::Link {
+            label: collapsed_url_label(&href),
+            href,
+        });
+        rest = &rest[end..];
+    }
+    if !rest.is_empty() {
+        segments.push(NoteSegment::Text(rest.to_owned()));
+    }
+    segments
+}
+
+/// Display text for a note link: just the base URL — the host (without a
+/// leading `www.`) followed by `/…` when the URL has a path.
+fn collapsed_url_label(url: &str) -> String {
+    let after_scheme = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .unwrap_or(url);
+    let host = after_scheme.split('/').next().unwrap_or(after_scheme);
+    if host.is_empty() {
+        return after_scheme.to_owned();
+    }
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    if after_scheme.contains('/') {
+        format!("{host}/…")
+    } else {
+        host.to_owned()
     }
 }
 
