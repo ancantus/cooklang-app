@@ -23,10 +23,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Lint workflow files
-        run: |
-          mkdir -p "$HOME/.local/bin"
-          bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash) 1.7.12 "$HOME/.local/bin"
-          "$HOME/.local/bin/actionlint"
+        uses: docker://rhysd/actionlint:1.7.12
+        with:
+          args: -color
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
