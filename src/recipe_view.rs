@@ -10,7 +10,7 @@
 //! rendering only.
 
 use cooklang::{
-    Content, Converter, CooklangParser, Extensions, Item, Quantity, Recipe,
+    Content, Converter, CooklangParser, Extensions, Item, Quantity, Recipe, Step,
     metadata::{CooklangValueExt, StdKey},
 };
 
@@ -110,6 +110,52 @@ pub fn step_item_text(recipe: &Recipe, item: &Item) -> String {
             .unwrap_or_default(),
         Item::Timer { .. } => String::new(),
     }
+}
+
+/// One named (or unnamed) section of the method, with its steps.
+pub struct MethodSection<'a> {
+    pub name: Option<&'a str>,
+    pub steps: Vec<&'a Step>,
+}
+
+/// Sections of the method in authored order, steps only (text blocks are
+/// exposed separately via [`note_texts`]).
+pub fn method_sections(recipe: &Recipe) -> Vec<MethodSection<'_>> {
+    recipe
+        .sections
+        .iter()
+        .map(|section| MethodSection {
+            name: section.name.as_deref(),
+            steps: section
+                .content
+                .iter()
+                .filter_map(|content| {
+                    if let Content::Step(step) = content {
+                        Some(step)
+                    } else {
+                        None
+                    }
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+/// Raw text-block note contents in authored order, skipping empty blocks.
+pub fn note_texts(recipe: &Recipe) -> Vec<&str> {
+    recipe
+        .sections
+        .iter()
+        .flat_map(|section| &section.content)
+        .filter_map(|content| {
+            if let Content::Text(text) = content {
+                Some(text.as_str())
+            } else {
+                None
+            }
+        })
+        .filter(|text| !text.trim().is_empty())
+        .collect()
 }
 
 /// Render a text-block (`>`) note as readable prose.

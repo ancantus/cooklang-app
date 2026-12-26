@@ -126,8 +126,11 @@ Plain `cargo test`/`cargo check` (default features) additionally compiles the Di
 ## Project structure
 
 - `src/main.rs` — Dioxus entry point and initial screen
-- `src/ui.rs` — UI components
-- `src/repository.rs` — Git checkout, recipe discovery, and parsing
+- `src/ui.rs` — UI components (rendering only; cooklang interpretation lives in the library modules below)
+- `src/lib.rs` — library crate root for the platform-independent modules
+- `src/repository.rs` — Git checkout, recipe discovery, and parsing (tests in `src/repository_tests.rs`)
+- `src/recipe_view.rs` — parsed-recipe display values and note rendering (tests in `src/recipe_view_tests.rs`)
+- `src/timers.rs` — timer entries, persistence, and duration interpretation (tests in `src/timers_tests.rs`)
 - `assets/main.css` — app styling
 - `dioxus.toml` — Dioxus app and Android bundle configuration
 - `android-env.sh` — Android SDK, NDK, Java, and Rust environment for this host
