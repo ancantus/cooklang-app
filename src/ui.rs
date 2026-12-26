@@ -800,30 +800,39 @@ fn render_item_fragment(recipe: &Recipe, item: &Item) -> String {
 /// text as a recipe (with the same extensions the app parses recipes
 /// with) and rendering the resulting step items, so component syntax
 /// (modifiers, quantities, notes) is handled by the one parser instead of
-/// a subset reimplementation here. Falls back to the raw text when it
-/// does not parse as steps.
+/// a subset reimplementation here.
+///
+/// The text is first forced into the shape of a single step — collapsed
+/// to one line so it cannot split into several blocks or sections, with
+/// leading text-block (`>`) and section (`=`) markers stripped so the
+/// parser cannot take those paths either — and the one parsed step is
+/// then extracted directly. There is deliberately no fallback path: the
+/// forced shape parses as a step, and a hard parser error is surfaced by
+/// `expect` instead of silently rendering the note inconsistently.
 fn render_note_text(text: &str) -> String {
+    let forced = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let forced = forced.trim_start_matches(['>', '=']).trim_start();
     let parser = CooklangParser::new(Extensions::RANGE_VALUES, Converter::default());
-    let Ok((recipe, _warnings)) = parser.parse(text).into_result() else {
-        return text.to_owned();
-    };
-    let mut rendered = String::new();
-    let mut found_step = false;
-    for section in &recipe.sections {
-        for content in &section.content {
+    let recipe = parser
+        .parse(forced)
+        .into_output()
+        .expect("forced note text must parse");
+    let step = recipe
+        .sections
+        .iter()
+        .flat_map(|section| &section.content)
+        .find_map(|content| {
             if let Content::Step(step) = content {
-                found_step = true;
-                for item in &step.items {
-                    rendered.push_str(&render_note_item(&recipe, item));
-                }
+                Some(step)
+            } else {
+                None
             }
-        }
-    }
-    if found_step {
-        rendered
-    } else {
-        text.to_owned()
-    }
+        })
+        .expect("forced note text must parse as a step");
+    step.items
+        .iter()
+        .map(|item| render_note_item(&recipe, item))
+        .collect()
 }
 
 /// Plain-text form of one note step item, as "quantity name" with any
