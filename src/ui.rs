@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use cooklang::{Content, Converter, Item, Recipe, metadata::StdKey};
+use cooklang::{
+    Content, Converter, CooklangParser, Extensions, Item, Quantity, Recipe, metadata::StdKey,
+};
 use dioxus::prelude::*;
 
 use cooklang_client::repository::{Collection, RecipeFile};
@@ -794,117 +796,95 @@ fn render_item_fragment(recipe: &Recipe, item: &Item) -> String {
 /// `cooklang-rs` returns text blocks as raw strings: unlike steps, it does
 /// not tokenise components inside them, so interpolating the string
 /// verbatim leaks Cooklang markup (e.g. `@?sesame oil{1%tsp}`) into the UI.
-/// Rewrite well-formed `@ingredient{qty}`, `#cookware{qty}` and `~timer{qty}`
-/// components inline as "quantity name" (`2 tbsp pineapple juice`), leaving
-/// everything else untouched — including literal `@` in emails or URLs,
-/// which have no `{...}` quantity and are never mid-word matches.
+/// Delegate parsing back to the cooklang library by re-parsing the note
+/// text as a recipe (with the same extensions the app parses recipes
+/// with) and rendering the resulting step items, so component syntax
+/// (modifiers, quantities, notes) is handled by the one parser instead of
+/// a subset reimplementation here. Falls back to the raw text when it
+/// does not parse as steps.
 fn render_note_text(text: &str) -> String {
-    let mut rendered = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(pos) = rest.find(['@', '#', '~']) {
-        let (before, from_sigil) = rest.split_at(pos);
-        let sigil_len = from_sigil.chars().next().unwrap().len_utf8();
-        // A sigil glued to a word character belongs to that word
-        // (an email address or URL), not to a component.
-        let mid_word = before
-            .chars()
-            .last()
-            .is_some_and(|ch| ch.is_alphanumeric() || ch == '_');
-        match (!mid_word)
-            .then(|| parse_note_component(from_sigil))
-            .flatten()
-        {
-            Some((replacement, consumed)) => {
-                rendered.push_str(before);
-                rendered.push_str(&replacement);
-                rest = &from_sigil[consumed..];
-            }
-            None => {
-                rendered.push_str(before);
-                rendered.push_str(&from_sigil[..sigil_len]);
-                rest = &from_sigil[sigil_len..];
+    let parser = CooklangParser::new(Extensions::RANGE_VALUES, Converter::default());
+    let Ok((recipe, _warnings)) = parser.parse(text).into_result() else {
+        return text.to_owned();
+    };
+    let mut rendered = String::new();
+    let mut found_step = false;
+    for section in &recipe.sections {
+        for content in &section.content {
+            if let Content::Step(step) = content {
+                found_step = true;
+                for item in &step.items {
+                    rendered.push_str(&render_note_item(&recipe, item));
+                }
             }
         }
     }
-    rendered.push_str(rest);
-    rendered
+    if found_step {
+        rendered
+    } else {
+        text.to_owned()
+    }
 }
 
-/// Parse one braced component at the start of `source` (which begins with
-/// `@`, `#` or `~`), returning its plain-text form and the byte length
-/// consumed, or `None` when the sigil is not a well-formed component.
-fn parse_note_component(source: &str) -> Option<(String, usize)> {
-    let mut chars = source.char_indices().peekable();
-    let (_, sigil) = chars.next()?;
-    let mut index = sigil.len_utf8();
-    // Skip modifiers (`?` optional, `@` recipe, `&` reference, `+`/`-`)
-    // and an intermediate reference's `(...)` data, as step parsing does.
-    if sigil != '~' {
-        while let Some(&(_, ch)) = chars.peek() {
-            if matches!(ch, '?' | '@' | '&' | '+' | '-') {
-                index += ch.len_utf8();
-                chars.next();
-            } else {
-                break;
-            }
-        }
-        if source[index..].starts_with('(') {
-            index += source[index..].find(')')? + 1;
-        }
+/// Plain-text form of one note step item, as "quantity name" with any
+/// authored note in parentheses — the quantity is the point of a swap
+/// suggestion in a note, unlike in a method step where it lives in the
+/// ingredients list.
+fn render_note_item(recipe: &Recipe, item: &Item) -> String {
+    match item {
+        Item::Text { value } => value.clone(),
+        Item::Ingredient { index } => recipe
+            .ingredients
+            .get(*index)
+            .map(|ingredient| {
+                with_note(
+                    quantity_name(ingredient.quantity.as_ref(), &ingredient.display_name()),
+                    &ingredient.note,
+                )
+            })
+            .unwrap_or_default(),
+        Item::Cookware { index } => recipe
+            .cookware
+            .get(*index)
+            .map(|cookware| {
+                with_note(
+                    quantity_name(cookware.quantity.as_ref(), cookware.display_name()),
+                    &cookware.note,
+                )
+            })
+            .unwrap_or_default(),
+        Item::Timer { index } => recipe
+            .timers
+            .get(*index)
+            .map(|timer| {
+                quantity_name(timer.quantity.as_ref(), timer.name.as_deref().unwrap_or(""))
+            })
+            .unwrap_or_default(),
+        Item::InlineQuantity { index } => recipe
+            .inline_quantities
+            .get(*index)
+            .map(ToString::to_string)
+            .unwrap_or_default(),
     }
+}
 
-    let brace = source[index..].find('{')? + index;
-    let name = source[index..brace].trim();
-    // Reject sentence punctuation, brackets and other sigils: a real
-    // component name runs up to `{` without them, and anything else is
-    // prose that happens to contain a sigil and a later brace.
-    if name.len() > 80
-        || name.chars().any(|ch| {
-            matches!(
-                ch,
-                '.' | ',' | ';' | ':' | '!' | '?' | '(' | ')' | '[' | ']' | '@' | '#' | '~' | '\n'
-            )
-        })
+fn quantity_name(quantity: Option<&Quantity>, name: &str) -> String {
+    match quantity {
+        Some(quantity) if name.is_empty() => quantity.to_string(),
+        Some(quantity) => format!("{quantity} {name}"),
+        None => name.to_owned(),
+    }
+}
+
+fn with_note(mut rendered: String, note: &Option<String>) -> String {
+    if let Some(note) = note
+        .as_deref()
+        .map(str::trim)
+        .filter(|note| !note.is_empty())
     {
-        return None;
+        rendered.push_str(&format!(" ({note})"));
     }
-    let close = source[brace..].find('}')? + brace;
-    let quantity = source[brace + 1..close].trim();
-    if quantity.contains(['{', '\n']) {
-        return None;
-    }
-
-    // An alias (`name|alias`) is the display name, mirroring steps.
-    let name = name
-        .split_once('|')
-        .map(|(name, alias)| {
-            let alias = alias.trim();
-            if alias.is_empty() { name.trim() } else { alias }
-        })
-        .unwrap_or(name);
-    if name.is_empty() && sigil != '~' {
-        return None;
-    }
-
-    let (value, unit) = match quantity.split_once('%') {
-        Some((value, unit)) => (value.trim(), unit.trim()),
-        None => (quantity, ""),
-    };
-    let quantity = match (value.is_empty(), unit.is_empty()) {
-        (false, false) => format!("{value} {unit}"),
-        (false, true) => value.to_owned(),
-        (true, false) => unit.to_owned(),
-        (true, true) => String::new(),
-    };
-    let replacement = match (quantity.is_empty(), name.is_empty()) {
-        (true, _) => name.to_owned(),
-        (false, true) => quantity,
-        (false, false) => format!("{quantity} {name}"),
-    };
-    if replacement.is_empty() {
-        return None;
-    }
-    Some((replacement, close + 1))
+    rendered
 }
 
 /// One fragment of a rendered note: plain prose or a collapsed link.
