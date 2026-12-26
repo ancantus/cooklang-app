@@ -806,18 +806,20 @@ fn render_item_fragment(recipe: &Recipe, item: &Item) -> String {
 /// to one line so it cannot split into several blocks or sections, with
 /// leading text-block (`>`) and section (`=`) markers stripped so the
 /// parser cannot take those paths either — and the one parsed step is
-/// then extracted directly. There is deliberately no fallback path: the
-/// forced shape parses as a step, and a hard parser error is surfaced by
-/// `expect` instead of silently rendering the note inconsistently.
+/// then extracted directly. Note text is user input from recipe files, so
+/// it must never panic the render: a hard parser error (which yields no
+/// output at all) renders [`NOTE_PARSE_ERROR`] in the note field instead.
+/// Recoverable input still yields output and is rendered best-effort by
+/// the parser, exactly as in a method step.
 fn render_note_text(text: &str) -> String {
     let forced = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let forced = forced.trim_start_matches(['>', '=']).trim_start();
     let parser = CooklangParser::new(Extensions::RANGE_VALUES, Converter::default());
-    let recipe = parser
-        .parse(forced)
-        .into_output()
-        .expect("forced note text must parse");
-    let step = recipe
+    let result = parser.parse(forced);
+    let Some(recipe) = result.output() else {
+        return NOTE_PARSE_ERROR.to_owned();
+    };
+    let Some(step) = recipe
         .sections
         .iter()
         .flat_map(|section| &section.content)
@@ -828,12 +830,24 @@ fn render_note_text(text: &str) -> String {
                 None
             }
         })
-        .expect("forced note text must parse as a step");
-    step.items
+    else {
+        return NOTE_PARSE_ERROR.to_owned();
+    };
+    let rendered: String = step
+        .items
         .iter()
-        .map(|item| render_note_item(&recipe, item))
-        .collect()
+        .map(|item| render_note_item(recipe, item))
+        .collect();
+    if rendered.is_empty() {
+        NOTE_PARSE_ERROR.to_owned()
+    } else {
+        rendered
+    }
 }
+
+/// Shown in a note whose text the parser hard-rejects (no output), in
+/// place of panicking on user-authored recipe content.
+const NOTE_PARSE_ERROR: &str = "⚠ This note could not be parsed.";
 
 /// Plain-text form of one note step item, as "quantity name" with any
 /// authored note in parentheses — the quantity is the point of a swap
