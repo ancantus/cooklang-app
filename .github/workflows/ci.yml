@@ -56,7 +56,10 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - name: Install Android SDK packages
-        run: source ./android-env.sh && install_android_sdk
+        run: |
+          source ./android-env.sh
+          # shellcheck disable=SC2119
+          install_android_sdk
       # The --no-default-features host checks above never compile the Dioxus
       # app shell (src/main.rs, src/ui.rs), so lint and document it here for
       # the Android target using the NDK clang env exported by android-env.sh.
