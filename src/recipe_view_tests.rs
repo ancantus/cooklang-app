@@ -258,3 +258,30 @@ fn bare_scheme_is_not_a_link() {
             .all(|segment| matches!(segment, NoteSegment::Text(_)))
     );
 }
+
+#[test]
+fn method_sections_and_notes_come_from_the_parsed_structure() {
+    let recipe = parse(
+        "= Sauce\n\
+         Add @salt{1%tsp}.\n\
+         \n\
+         > A note with @?sesame oil{1%tsp}.\n\
+         \n\
+         >\n\
+         \n\
+         = Finish\n\
+         Serve in #bowl{}.\n",
+    );
+    let sections = method_sections(&recipe);
+    let names_steps: Vec<_> = sections
+        .iter()
+        .map(|section| (section.name, section.steps.len()))
+        .collect();
+    assert_eq!(names_steps, vec![(Some("Sauce"), 1), (Some("Finish"), 1)]);
+    // Empty text blocks are dropped; note contents stay raw here and are
+    // rendered by render_note_text.
+    assert_eq!(
+        note_texts(&recipe),
+        vec!["A note with @?sesame oil{1%tsp}."]
+    );
+}

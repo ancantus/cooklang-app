@@ -1,11 +1,12 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use cooklang::{Content, Item, Recipe};
+use cooklang::{Item, Recipe};
 use dioxus::prelude::*;
 
 use cooklang_client::recipe_view::{
-    NoteSegment, RecipeSummary, listed_ingredients, note_segments, recipe_summary, step_item_text,
+    NoteSegment, RecipeSummary, listed_ingredients, method_sections, note_segments, note_texts,
+    recipe_summary, step_item_text,
 };
 use cooklang_client::repository::{Collection, RecipeFile};
 use cooklang_client::timers::TimerEntry;
@@ -636,15 +637,13 @@ fn RecipeDetail(recipe: Option<RecipeFile>, on_back: EventHandler<MouseEvent>) -
 
                 section { class: "detail-section method-section",
                     h3 { "Method" }
-                    for section in parsed.sections.iter() {
-                        if let Some(name) = section.name.as_ref() { h4 { class: "method-subheading", "{name}" } }
+                    for section in method_sections(parsed) {
+                        if let Some(name) = section.name { h4 { class: "method-subheading", "{name}" } }
                         ol { class: "method-steps",
-                            for content in section.content.iter() {
-                                if let Content::Step(step) = content {
-                                    li { class: "method-step",
-                                        for item in step.items.iter() {
-                                            {render_step_item(parsed, &recipe_path, &recipe_title, item, &timers_snapshot)}
-                                        }
+                            for step in section.steps {
+                                li { class: "method-step",
+                                    for item in step.items.iter() {
+                                        {render_step_item(parsed, &recipe_path, &recipe_title, item, &timers_snapshot)}
                                     }
                                 }
                             }
@@ -652,21 +651,15 @@ fn RecipeDetail(recipe: Option<RecipeFile>, on_back: EventHandler<MouseEvent>) -
                     }
                 }
 
-                for section in parsed.sections.iter() {
-                    for content in section.content.iter() {
-                        if let Content::Text(text) = content {
-                            if !text.trim().is_empty() {
-                                aside { class: "recipe-note",
-                                    span { class: "note-label", "NOTE" }
-                                    p {
-                                        for segment in note_segments(text) {
-                                            if let NoteSegment::Link { href, label } = &segment {
-                                                a { href: href.clone(), "{label}" }
-                                            } else if let NoteSegment::Text(value) = &segment {
-                                                "{value}"
-                                            }
-                                        }
-                                    }
+                for text in note_texts(parsed) {
+                    aside { class: "recipe-note",
+                        span { class: "note-label", "NOTE" }
+                        p {
+                            for segment in note_segments(text) {
+                                if let NoteSegment::Link { href, label } = &segment {
+                                    a { href: href.clone(), "{label}" }
+                                } else if let NoteSegment::Text(value) = &segment {
+                                    "{value}"
                                 }
                             }
                         }
