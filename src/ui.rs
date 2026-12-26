@@ -71,10 +71,10 @@ fn load_active_timers() -> Vec<TimerEntry> {
     let mut entries = timers::load_timers();
     let saved_count = entries.len();
     entries.retain(|entry| !entry.notified);
-    if entries.len() != saved_count {
-        if let Err(error) = timers::save_timers(&entries) {
-            eprintln!("Removing announced timers from storage failed: {error}");
-        }
+    if entries.len() != saved_count
+        && let Err(error) = timers::save_timers(&entries)
+    {
+        eprintln!("Removing announced timers from storage failed: {error}");
     }
     entries
 }
