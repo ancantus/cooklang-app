@@ -1,0 +1,260 @@
+use std::path::PathBuf;
+
+use super::*;
+
+/// Parse a snippet the same way recipe files are parsed.
+fn parse(source: &str) -> Recipe {
+    CooklangParser::new(Extensions::RANGE_VALUES, Converter::default())
+        .parse(source)
+        .into_result()
+        .expect("snippet parses")
+        .0
+}
+
+#[test]
+fn summary_reads_metadata_from_a_snippet() {
+    let recipe = parse(
+        ">> description: Tasty\n\
+         >> servings: 4\n\
+         >> prep time: 10\n\
+         >> cook time: 20\n\
+         >> tags: quick, vegan\n\
+         \n\
+         @salt{1%tsp}\n",
+    );
+    assert_eq!(
+        RecipeSummary::from_recipe(&recipe),
+        RecipeSummary {
+            tags: Some(vec!["quick".to_owned(), "vegan".to_owned()]),
+            description: Some("Tasty".to_owned()),
+            servings: Some("4".to_owned()),
+            prep_time: Some(10),
+            cook_time: Some(20),
+            total_time: Some(30),
+        }
+    );
+}
+
+#[test]
+fn summary_of_an_unparsable_file_is_empty() {
+    let file = RecipeFile {
+        path: PathBuf::from("broken.cook"),
+        title: "Broken".to_owned(),
+        source: "@{".to_owned(),
+        recipe: Err("parse failed".to_owned()),
+    };
+    assert_eq!(recipe_summary(&file), RecipeSummary::default());
+}
+
+#[test]
+fn listed_ingredients_keep_amount_name_note_and_optional() {
+    let recipe = parse(
+        "Season with @salt{1%tsp}(fine sea salt), \
+         @?sesame oil{1%tsp} and @spring onions{2}.\n",
+    );
+    assert_eq!(
+        listed_ingredients(&recipe),
+        vec![
+            ListedIngredient {
+                amount: "1 tsp".to_owned(),
+                name: "salt".to_owned(),
+                note: Some("fine sea salt".to_owned()),
+                optional: false,
+            },
+            ListedIngredient {
+                amount: "1 tsp".to_owned(),
+                name: "sesame oil".to_owned(),
+                note: None,
+                optional: true,
+            },
+            ListedIngredient {
+                amount: "2".to_owned(),
+                name: "spring onions".to_owned(),
+                note: None,
+                optional: false,
+            },
+        ]
+    );
+}
+
+#[test]
+fn step_items_resolve_to_their_display_text() {
+    let recipe = parse("Add @salt{1%tsp} in #frying pan{} for ~simmer{10%minutes}.");
+    let step = recipe
+        .sections
+        .iter()
+        .flat_map(|section| &section.content)
+        .find_map(|content| {
+            if let cooklang::Content::Step(step) = content {
+                Some(step)
+            } else {
+                None
+            }
+        })
+        .expect("one step");
+    let fragments: Vec<_> = step
+        .items
+        .iter()
+        .map(|item| step_item_text(&recipe, item))
+        .collect();
+    // Timers are rendered as UI controls, so their text fragment is empty.
+    assert_eq!(
+        fragments,
+        vec!["Add ", "salt", " in ", "frying pan", " for ", "", "."]
+    );
+}
+
+fn text(segment: &str) -> NoteSegment {
+    NoteSegment::Text(segment.to_owned())
+}
+
+fn link(label: &str, href: &str) -> NoteSegment {
+    NoteSegment::Link {
+        href: href.to_owned(),
+        label: label.to_owned(),
+    }
+}
+
+#[test]
+fn swaps_note_components_render_as_quantity_name() {
+    assert_eq!(
+        render_note_text(
+            "Swaps to consider: Add @?pineapple juice{2%tbsp} in place of the water, \
+             @?sesame oil{1%tsp} at the end, @?chilli flakes{1/2%tsp} for heat, or \
+             @?spring onions{2}(sliced) as a garnish."
+        ),
+        "Swaps to consider: Add 2 tbsp pineapple juice in place of the water, \
+         1 tsp sesame oil at the end, 1/2 tsp chilli flakes for heat, or \
+         2 spring onions (sliced) as a garnish."
+    );
+}
+
+#[test]
+fn cookware_timer_and_single_word_components_render() {
+    assert_eq!(
+        render_note_text("Cook #frying pan{} then @salt for ~simmer{10%minutes}."),
+        "Cook frying pan then salt for 10 minutes simmer."
+    );
+    assert_eq!(
+        render_note_text("Range @rice{1-2%cup} done"),
+        "Range 1-2 cup rice done"
+    );
+}
+
+#[test]
+fn textual_input_is_forced_into_a_single_step() {
+    let expected = "Add 1 tsp sesame oil at the end for aroma.";
+    assert_eq!(
+        render_note_text("> Add @?sesame oil{1%tsp} at the end for aroma."),
+        expected
+    );
+    assert_eq!(
+        render_note_text("= Add @?sesame oil{1%tsp} at the end for aroma."),
+        expected
+    );
+    assert_eq!(
+        render_note_text("Add @?sesame oil{1%tsp}\nat the end\n\nfor aroma."),
+        expected
+    );
+}
+
+#[test]
+fn hard_parser_errors_render_error_text_instead_of_panicking() {
+    // Snippets the parser hard-rejects (no output at all): empty-name
+    // components, a division by zero quantity, and degenerate input.
+    for snippet in [
+        "Use @{qty} as a placeholder",
+        "@{2}",
+        "@?{2}",
+        "#{} pan",
+        "~{}",
+        "@salt{1/0%g} now",
+        "@selbst{1} and @{2}",
+        "=",
+        "-- just a comment",
+    ] {
+        assert_eq!(render_note_text(snippet), NOTE_PARSE_ERROR, "{snippet}");
+    }
+}
+
+#[test]
+fn recoverable_input_renders_best_effort_through_the_parser() {
+    assert_eq!(
+        render_note_text("Salt @salt{1%tsp} and @broken{"),
+        "Salt 1 tsp salt and broken{"
+    );
+}
+
+#[test]
+fn plain_text_is_unchanged() {
+    assert_eq!(
+        render_note_text("No markup here at all."),
+        "No markup here at all."
+    );
+}
+
+#[test]
+fn citation_urls_collapse_to_host_with_full_href() {
+    assert_eq!(
+        note_segments(
+            "Source blend: BBC Food's Sweet and Sour Chicken \
+             (https://bbc.com.im/food/recipes/sweet_and_sour_chicken) using vinegar. \
+             Metro South Health's Chicken Stir Fry \
+             (https://www.metrosouth.health.qld.gov.au/__data/assets/stir-fry.pdf) supports it."
+        ),
+        vec![
+            text("Source blend: BBC Food's Sweet and Sour Chicken ("),
+            link(
+                "bbc.com.im/…",
+                "https://bbc.com.im/food/recipes/sweet_and_sour_chicken"
+            ),
+            text(") using vinegar. Metro South Health's Chicken Stir Fry ("),
+            link(
+                "metrosouth.health.qld.gov.au/…",
+                "https://www.metrosouth.health.qld.gov.au/__data/assets/stir-fry.pdf"
+            ),
+            text(") supports it."),
+        ]
+    );
+}
+
+#[test]
+fn short_host_only_and_balanced_paren_urls() {
+    assert_eq!(
+        note_segments("See https://example.com/a."),
+        vec![
+            text("See "),
+            link("example.com/…", "https://example.com/a"),
+            text("."),
+        ]
+    );
+    assert_eq!(
+        note_segments("See https://example.com today."),
+        vec![
+            text("See "),
+            link("example.com", "https://example.com"),
+            text(" today."),
+        ]
+    );
+    assert_eq!(
+        note_segments("(https://en.wikipedia.org/wiki/Foo_(bar)) end"),
+        vec![
+            text("("),
+            link(
+                "en.wikipedia.org/…",
+                "https://en.wikipedia.org/wiki/Foo_(bar)"
+            ),
+            text(") end"),
+        ]
+    );
+}
+
+#[test]
+fn bare_scheme_is_not_a_link() {
+    let segments = note_segments("the https:// scheme");
+    assert!(
+        segments
+            .iter()
+            .all(|segment| matches!(segment, NoteSegment::Text(_)))
+    );
+}
