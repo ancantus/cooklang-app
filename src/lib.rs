@@ -3,7 +3,6 @@
 //! Kept separate from the Dioxus binary so unit tests can run on the host
 //! without the GUI/webview dependency tree (`cargo test --no-default-features`).
 
-pub mod notes;
 pub mod recipe_view;
 pub mod repository;
 pub mod timers;
