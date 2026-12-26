@@ -2,6 +2,8 @@
 
 A native Android app built with Rust and Dioxus 0.7. Dioxus renders the mobile UI in the platform WebView; the app shell and application logic are Rust.
 
+> **Android-only — there is no host/desktop build.** Do not run plain `cargo build`, `cargo check`, `cargo test`, or `cargo clippy` on the host (without `--no-default-features`): that compiles the Dioxus desktop/WebKitGTK dependency tree, which fails here with pkg-config errors for `glib`/`gtk`/`webkit2gtk` headers. That failure is expected, is not a bug, and must not be "fixed" by installing system headers — the app is only ever built for Android (`dx bundle --android`, below). For host-side verification use `cargo test --no-default-features` (library logic only; `src/ui.rs` is compiled as part of the Android binary via `dx`).
+
 First-time machine setup and the full tool log are in [SETUP.md](SETUP.md). Every command below assumes you are in the project root and have sourced the environment:
 
 ```sh
@@ -37,10 +39,10 @@ dx bundle --android --target aarch64-linux-android --package-types apk
 dx bundle --android --target aarch64-linux-android --release --package-types apk
 ```
 
-A quick host compile check without bundling:
+There is deliberately no host compile check for the app binary (see the Android-only note at the top): `cargo check` with default features targets the desktop WebKitGTK tree and fails on missing system headers. Host-side, only the library is checked/tested:
 
 ```sh
-cargo check
+cargo test --no-default-features
 ```
 
 ## Install and test on the KVM emulator
@@ -119,7 +121,7 @@ Unit tests for the repository logic (URL normalization, recipe discovery) run on
 cargo test --no-default-features
 ```
 
-Plain `cargo test` additionally compiles the Dioxus app for the host, which needs system glib/gtk development headers that are not installed on this machine; use the command above. Verification is the unit tests plus the manual smoke tests above.
+Plain `cargo test`/`cargo check` (default features) additionally compiles the Dioxus desktop app for the host and fails on missing glib/gtk/webkit system headers — expected for this Android-only project, not a defect; use the command above instead. Verification is the unit tests plus the manual smoke tests above.
 
 ## Project structure
 
