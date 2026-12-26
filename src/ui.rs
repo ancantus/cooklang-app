@@ -1,11 +1,13 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use cooklang::{
-    Content, Converter, CooklangParser, Extensions, Item, Quantity, Recipe, metadata::StdKey,
-};
+use cooklang::{Content, Item, Recipe};
 use dioxus::prelude::*;
 
+use cooklang_client::notes::{NoteSegment, note_segments};
+use cooklang_client::recipe_view::{
+    RecipeSummary, listed_ingredients, recipe_summary, step_item_text,
+};
 use cooklang_client::repository::{Collection, RecipeFile};
 use cooklang_client::timers::TimerEntry;
 use cooklang_client::{repository, timers};
@@ -427,7 +429,8 @@ fn CollectionBrowser(
         .filter(|recipe| {
             query.is_empty()
                 || recipe.title.to_lowercase().contains(&query)
-                || recipe_tags(recipe)
+                || recipe_summary(recipe)
+                    .tags
                     .as_ref()
                     .is_some_and(|tags| tags.iter().any(|tag| tag.to_lowercase().contains(&query)))
         })
@@ -514,8 +517,9 @@ fn RecipeRow(
     duplicate_title: bool,
     onclick: EventHandler<MouseEvent>,
 ) -> Element {
-    let tags = recipe_tags(&recipe);
-    let time = recipe_time(&recipe);
+    let summary = recipe_summary(&recipe);
+    let tags = summary.tags;
+    let time = summary.total_time;
     rsx! {
         button { class: "recipe-row", onclick: move |event| onclick.call(event),
             div { class: "recipe-row-main",
@@ -570,27 +574,15 @@ fn RecipeDetail(recipe: Option<RecipeFile>, on_back: EventHandler<MouseEvent>) -
     let recipe_path = recipe_file.path.display().to_string();
     let recipe_title = recipe_file.title.clone();
 
-    let (tags, description, servings, prep_time, cook_time, total_time) = parsed
-        .map(|recipe| {
-            let converter = Converter::default();
-            (
-                recipe.metadata.tags().map(|tags| {
-                    tags.into_iter()
-                        .map(|tag| tag.into_owned())
-                        .collect::<Vec<_>>()
-                }),
-                recipe.metadata.description().map(str::to_owned),
-                recipe.metadata.servings().map(|value| value.to_string()),
-                recipe.metadata.get(StdKey::PrepTime).and_then(|value| {
-                    cooklang::metadata::CooklangValueExt::as_minutes(value, &converter)
-                }),
-                recipe.metadata.get(StdKey::CookTime).and_then(|value| {
-                    cooklang::metadata::CooklangValueExt::as_minutes(value, &converter)
-                }),
-                recipe.metadata.time(&converter).map(|value| value.total()),
-            )
-        })
-        .unwrap_or_default();
+    let RecipeSummary {
+        tags,
+        description,
+        servings,
+        prep_time,
+        cook_time,
+        total_time,
+    } = parsed.map(RecipeSummary::from_recipe).unwrap_or_default();
+    let listed = parsed.map(listed_ingredients).unwrap_or_default();
 
     rsx! {
         button { id: "recipe-back-button", class: "quiet-button back-button", onclick: move |event| on_back.call(event), "‹ Back to recipes" }
@@ -627,16 +619,16 @@ fn RecipeDetail(recipe: Option<RecipeFile>, on_back: EventHandler<MouseEvent>) -
             }
 
             if let Some(parsed) = parsed {
-                if !parsed.ingredients.is_empty() {
+                if !listed.is_empty() {
                     section { class: "detail-section ingredients-section",
                         h3 { "Ingredients" }
                         ul { class: "ingredient-list",
-                            for ingredient in parsed.ingredients.iter().filter(|ingredient| ingredient.modifiers().should_be_listed()) {
+                            for ingredient in &listed {
                                 li {
-                                    span { class: "ingredient-amount", "{ingredient.quantity.as_ref().map(ToString::to_string).unwrap_or_default()}" }
-                                    span { class: "ingredient-name", "{ingredient.display_name()}" }
-                                    if let Some(note) = ingredient.note.as_ref() { span { class: "ingredient-note", "{note}" } }
-                                    if ingredient.modifiers().is_optional() { span { class: "optional-label", "optional" } }
+                                    span { class: "ingredient-amount", "{ingredient.amount}" }
+                                    span { class: "ingredient-name", "{ingredient.name}" }
+                                    if let Some(note) = &ingredient.note { span { class: "ingredient-note", "{note}" } }
+                                    if ingredient.optional { span { class: "optional-label", "optional" } }
                                 }
                             }
                         }
@@ -764,231 +756,7 @@ fn render_step_item(
                 }
             }
         }
-        other => rsx! { "{render_item_fragment(recipe, other)}" },
-    }
-}
-
-/// Plain-text fragment for every non-timer step item.
-fn render_item_fragment(recipe: &Recipe, item: &Item) -> String {
-    match item {
-        Item::Text { value } => value.clone(),
-        Item::Ingredient { index } => recipe
-            .ingredients
-            .get(*index)
-            .map(|ingredient| ingredient.display_name().into_owned())
-            .unwrap_or_default(),
-        Item::Cookware { index } => recipe
-            .cookware
-            .get(*index)
-            .map(|cookware| cookware.display_name().to_owned())
-            .unwrap_or_default(),
-        Item::InlineQuantity { index } => recipe
-            .inline_quantities
-            .get(*index)
-            .map(ToString::to_string)
-            .unwrap_or_default(),
-        Item::Timer { .. } => String::new(),
-    }
-}
-
-/// Render a text-block (`>`) note as readable prose.
-///
-/// `cooklang-rs` returns text blocks as raw strings: unlike steps, it does
-/// not tokenise components inside them, so interpolating the string
-/// verbatim leaks Cooklang markup (e.g. `@?sesame oil{1%tsp}`) into the UI.
-/// Delegate parsing back to the cooklang library by re-parsing the note
-/// text as a recipe (with the same extensions the app parses recipes
-/// with) and rendering the resulting step items, so component syntax
-/// (modifiers, quantities, notes) is handled by the one parser instead of
-/// a subset reimplementation here.
-///
-/// The text is first forced into the shape of a single step — collapsed
-/// to one line so it cannot split into several blocks or sections, with
-/// leading text-block (`>`) and section (`=`) markers stripped so the
-/// parser cannot take those paths either — and the one parsed step is
-/// then extracted directly. Note text is user input from recipe files, so
-/// it must never panic the render: a hard parser error (which yields no
-/// output at all) renders [`NOTE_PARSE_ERROR`] in the note field instead.
-/// Recoverable input still yields output and is rendered best-effort by
-/// the parser, exactly as in a method step.
-fn render_note_text(text: &str) -> String {
-    let forced = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let forced = forced.trim_start_matches(['>', '=']).trim_start();
-    let parser = CooklangParser::new(Extensions::RANGE_VALUES, Converter::default());
-    let result = parser.parse(forced);
-    let Some(recipe) = result.output() else {
-        return NOTE_PARSE_ERROR.to_owned();
-    };
-    let Some(step) = recipe
-        .sections
-        .iter()
-        .flat_map(|section| &section.content)
-        .find_map(|content| {
-            if let Content::Step(step) = content {
-                Some(step)
-            } else {
-                None
-            }
-        })
-    else {
-        return NOTE_PARSE_ERROR.to_owned();
-    };
-    let rendered: String = step
-        .items
-        .iter()
-        .map(|item| render_note_item(recipe, item))
-        .collect();
-    if rendered.is_empty() {
-        NOTE_PARSE_ERROR.to_owned()
-    } else {
-        rendered
-    }
-}
-
-/// Shown in a note whose text the parser hard-rejects (no output), in
-/// place of panicking on user-authored recipe content.
-const NOTE_PARSE_ERROR: &str = "⚠ This note could not be parsed.";
-
-/// Plain-text form of one note step item, as "quantity name" with any
-/// authored note in parentheses — the quantity is the point of a swap
-/// suggestion in a note, unlike in a method step where it lives in the
-/// ingredients list.
-fn render_note_item(recipe: &Recipe, item: &Item) -> String {
-    match item {
-        Item::Text { value } => value.clone(),
-        Item::Ingredient { index } => recipe
-            .ingredients
-            .get(*index)
-            .map(|ingredient| {
-                with_note(
-                    quantity_name(ingredient.quantity.as_ref(), &ingredient.display_name()),
-                    &ingredient.note,
-                )
-            })
-            .unwrap_or_default(),
-        Item::Cookware { index } => recipe
-            .cookware
-            .get(*index)
-            .map(|cookware| {
-                with_note(
-                    quantity_name(cookware.quantity.as_ref(), cookware.display_name()),
-                    &cookware.note,
-                )
-            })
-            .unwrap_or_default(),
-        Item::Timer { index } => recipe
-            .timers
-            .get(*index)
-            .map(|timer| {
-                quantity_name(timer.quantity.as_ref(), timer.name.as_deref().unwrap_or(""))
-            })
-            .unwrap_or_default(),
-        Item::InlineQuantity { index } => recipe
-            .inline_quantities
-            .get(*index)
-            .map(ToString::to_string)
-            .unwrap_or_default(),
-    }
-}
-
-fn quantity_name(quantity: Option<&Quantity>, name: &str) -> String {
-    match quantity {
-        Some(quantity) if name.is_empty() => quantity.to_string(),
-        Some(quantity) => format!("{quantity} {name}"),
-        None => name.to_owned(),
-    }
-}
-
-fn with_note(mut rendered: String, note: &Option<String>) -> String {
-    if let Some(note) = note
-        .as_deref()
-        .map(str::trim)
-        .filter(|note| !note.is_empty())
-    {
-        rendered.push_str(&format!(" ({note})"));
-    }
-    rendered
-}
-
-/// One fragment of a rendered note: plain prose or a collapsed link.
-#[derive(Debug, PartialEq)]
-enum NoteSegment {
-    Text(String),
-    Link { href: String, label: String },
-}
-
-/// Split a rendered note into prose and clickable links.
-///
-/// URLs are collapsed to their base (just the host, e.g.
-/// `nutrition.va.gov/…`) because the full run-on URL is unreadable in a
-/// note; the segment's `href` keeps the complete URL.
-/// Trailing sentence punctuation and the closing paren of a parenthesised
-/// citation `(https://…)` stay in the surrounding prose, not the link.
-fn note_segments(text: &str) -> Vec<NoteSegment> {
-    let rendered = render_note_text(text);
-    let mut segments = Vec::new();
-    let mut rest = rendered.as_str();
-    while let Some((start, scheme_len)) = ["https://", "http://"]
-        .iter()
-        .filter_map(|scheme| rest.find(scheme).map(|pos| (pos, scheme.len())))
-        .min()
-    {
-        let after_scheme = start + scheme_len;
-        let mut end = rest[start..]
-            .find(|ch: char| ch.is_whitespace() || matches!(ch, '"' | '\'' | '<' | '>'))
-            .map(|offset| start + offset)
-            .unwrap_or(rest.len());
-        while end > after_scheme {
-            let candidate = &rest[start..end];
-            let Some(last) = candidate.chars().last() else {
-                break;
-            };
-            let unmatched_paren =
-                last == ')' && candidate.matches(')').count() > candidate.matches('(').count();
-            if matches!(last, '.' | ',' | ';' | ':' | '!' | '?') || unmatched_paren {
-                end -= last.len_utf8();
-            } else {
-                break;
-            }
-        }
-        if end <= after_scheme {
-            // A bare scheme is not a link; keep it as prose and move on.
-            segments.push(NoteSegment::Text(rest[..after_scheme].to_owned()));
-            rest = &rest[after_scheme..];
-            continue;
-        }
-        if start > 0 {
-            segments.push(NoteSegment::Text(rest[..start].to_owned()));
-        }
-        let href = rest[start..end].to_owned();
-        segments.push(NoteSegment::Link {
-            label: collapsed_url_label(&href),
-            href,
-        });
-        rest = &rest[end..];
-    }
-    if !rest.is_empty() {
-        segments.push(NoteSegment::Text(rest.to_owned()));
-    }
-    segments
-}
-
-/// Display text for a note link: just the base URL — the host (without a
-/// leading `www.`) followed by `/…` when the URL has a path.
-fn collapsed_url_label(url: &str) -> String {
-    let after_scheme = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))
-        .unwrap_or(url);
-    let host = after_scheme.split('/').next().unwrap_or(after_scheme);
-    if host.is_empty() {
-        return after_scheme.to_owned();
-    }
-    let host = host.strip_prefix("www.").unwrap_or(host);
-    if after_scheme.contains('/') {
-        format!("{host}/…")
-    } else {
-        host.to_owned()
+        other => rsx! { "{step_item_text(recipe, other)}" },
     }
 }
 
@@ -1307,24 +1075,4 @@ fn disconnect_collection(mut state: Signal<BrowserState>) {
             }),
         }
     });
-}
-
-fn recipe_tags(recipe: &RecipeFile) -> Option<Vec<String>> {
-    recipe
-        .recipe
-        .as_ref()
-        .ok()?
-        .metadata
-        .tags()
-        .map(|tags| tags.into_iter().map(|tag| tag.into_owned()).collect())
-}
-
-fn recipe_time(recipe: &RecipeFile) -> Option<u32> {
-    recipe
-        .recipe
-        .as_ref()
-        .ok()?
-        .metadata
-        .time(&cooklang::Converter::default())
-        .map(|time| time.total())
 }
