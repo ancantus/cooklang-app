@@ -4,9 +4,8 @@ use std::time::Duration;
 use cooklang::{Content, Item, Recipe};
 use dioxus::prelude::*;
 
-use cooklang_client::notes::{NoteSegment, note_segments};
 use cooklang_client::recipe_view::{
-    RecipeSummary, listed_ingredients, recipe_summary, step_item_text,
+    NoteSegment, RecipeSummary, listed_ingredients, note_segments, recipe_summary, step_item_text,
 };
 use cooklang_client::repository::{Collection, RecipeFile};
 use cooklang_client::timers::TimerEntry;
