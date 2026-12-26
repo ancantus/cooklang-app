@@ -33,7 +33,7 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --no-default-features --all-targets -- -D warnings
       - name: Build documentation
-        run: cargo doc --locked --no-default-features --no-deps
+        run: cargo doc --locked --no-default-features --no-deps --document-private-items
         env:
           RUSTDOCFLAGS: -D warnings
       - run: cargo test --locked --no-default-features
@@ -71,7 +71,7 @@ jobs:
           export AR_aarch64_linux_android="$ndk_bin/llvm-ar"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ndk_bin/aarch64-linux-android21-clang"
           cargo clippy --locked --target aarch64-linux-android --all-targets -- -D warnings
-          cargo doc --locked --target aarch64-linux-android --no-deps
+          cargo doc --locked --target aarch64-linux-android --no-deps --document-private-items
         env:
           RUSTDOCFLAGS: -D warnings
       - name: Install Dioxus CLI
