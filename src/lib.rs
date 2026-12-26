@@ -3,5 +3,7 @@
 //! Kept separate from the Dioxus binary so unit tests can run on the host
 //! without the GUI/webview dependency tree (`cargo test --no-default-features`).
 
+#[cfg(feature = "app")]
+pub mod auth;
 pub mod repository;
 pub mod timers;

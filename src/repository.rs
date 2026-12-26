@@ -120,6 +120,9 @@ pub fn check_for_updates(url: &str, policy: UpdatePollPolicy) -> Result<UpdateCh
         .get(endpoint)
         .header("Accept", "application/vnd.github+json")
         .header("User-Agent", "cooklang-client-android");
+    if let Some(token) = github_token()? {
+        request = request.header("Authorization", format!("Bearer {token}"));
+    }
     if let Some(etag) = state.etag.as_ref() {
         request = request.header(reqwest::header::IF_NONE_MATCH, etag);
     }
@@ -300,13 +303,14 @@ pub fn load_saved_collection() -> Result<Option<Collection>, String> {
 /// Connect to a GitHub repository or refresh its existing checkout.
 pub fn connect_or_refresh(input: &str) -> Result<Collection, String> {
     let repository = normalize_github_url(input)?;
+    let token = github_token()?;
     let destination = collection_path(&repository.owner, &repository.name)?;
     if destination.exists() {
-        refresh_checkout(&repository.url, &destination)?;
+        refresh_checkout(&repository.url, &destination, token.as_deref())?;
     } else {
         fs::create_dir_all(destination.parent().expect("collection path has a parent"))
             .map_err(|error| error.to_string())?;
-        clone_github_repository(&repository.url, &destination, None)
+        clone_github_repository(&repository.url, &destination, token.as_deref())
             .map_err(|error| error.to_string())?;
     }
 
@@ -317,6 +321,25 @@ pub fn connect_or_refresh(input: &str) -> Result<Collection, String> {
         path: destination,
         recipes,
     })
+}
+
+#[cfg(feature = "app")]
+fn github_token() -> Result<Option<String>, String> {
+    crate::auth::access_token()
+}
+
+#[cfg(not(feature = "app"))]
+fn github_token() -> Result<Option<String>, String> {
+    Ok(None)
+}
+
+pub fn github_authenticated() -> bool {
+    #[cfg(feature = "app")]
+    {
+        return crate::auth::has_token();
+    }
+    #[cfg(not(feature = "app"))]
+    false
 }
 
 /// Remove a connected checkout and its saved repository selection.
@@ -405,14 +428,14 @@ fn save_url(url: &str) -> Result<(), String> {
     fs::rename(temporary, path).map_err(|error| error.to_string())
 }
 
-fn refresh_checkout(url: &str, destination: &Path) -> Result<(), String> {
+fn refresh_checkout(url: &str, destination: &Path, token: Option<&str>) -> Result<(), String> {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|error| error.to_string())?
         .as_nanos();
     let temporary = destination.with_file_name(format!("refresh-{nonce}"));
     let backup = destination.with_file_name(format!("previous-{nonce}"));
-    clone_github_repository(url, &temporary, None).map_err(|error| error.to_string())?;
+    clone_github_repository(url, &temporary, token).map_err(|error| error.to_string())?;
     fs::rename(destination, &backup).map_err(|error| error.to_string())?;
     if let Err(error) = fs::rename(&temporary, destination) {
         let _ = fs::rename(&backup, destination);

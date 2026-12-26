@@ -12,6 +12,9 @@ The app package identifier is `org.cooklang.client` (set in `dioxus.toml`).
 
 ## Build
 
+GitHub OAuth setup, secret injection, fork configuration, and credential
+handling are documented in [AUTHENTICATION.md](AUTHENTICATION.md).
+
 Debug APK (default target `x86_64-linux-android`, matches the emulator):
 
 ```sh
