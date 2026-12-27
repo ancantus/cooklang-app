@@ -194,10 +194,10 @@ pub fn sign_out() -> Result<(), String> {
         let entry = store
             .build("github", "oauth", None)
             .map_err(|error| error.to_string())?;
-        return match entry.delete_credential() {
+        match entry.delete_credential() {
             Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
             Err(error) => Err(error.to_string()),
-        };
+        }
     }
     #[cfg(not(target_os = "android"))]
     {
@@ -219,9 +219,9 @@ fn save_tokens(tokens: &TokenSet) -> Result<(), String> {
         let entry = store
             .build("github", "oauth", None)
             .map_err(|error| error.to_string())?;
-        return entry
+        entry
             .set_password(&serialized)
-            .map_err(|error| error.to_string());
+            .map_err(|error| error.to_string())
     }
     #[cfg(not(target_os = "android"))]
     {

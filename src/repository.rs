@@ -420,7 +420,7 @@ fn github_token() -> Result<Option<String>, String> {
 pub fn github_authenticated() -> bool {
     #[cfg(feature = "app")]
     {
-        return crate::auth::has_token();
+        crate::auth::has_token()
     }
     #[cfg(not(feature = "app"))]
     false
