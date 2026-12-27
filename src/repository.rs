@@ -1,3 +1,13 @@
+//! Connected cookbook repositories: cloning/refreshing a GitHub checkout
+//! into the app data directory, parsing its `.cook` files into a
+//! [`Collection`], and (with the `app` feature) the throttled,
+//! backoff-scheduled check for remote updates.
+//!
+//! A repository is identified by its `owner/name`; the checkout lives at
+//! `<app data dir>/collections/<owner>/<name>` and the connected
+//! repository's URL is remembered in a small settings file so the last
+//! collection can be restored at startup without a network round trip.
+
 use std::{
     fs, io,
     num::NonZeroU32,
@@ -27,28 +37,48 @@ pub struct RecipeFile {
 /// A connected repository and the recipes currently available from its checkout.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Collection {
+    /// Canonical clone URL (`https://github.com/<owner>/<name>.git`).
     pub url: String,
+    /// Local checkout directory the recipes were read from.
     pub path: PathBuf,
+    /// Parsed `.cook` files, sorted by title then path (see [`read_recipes`]).
     pub recipes: Vec<RecipeFile>,
 }
 
+/// Outcome of one throttled remote update check (see [`check_for_updates`]).
 #[cfg(feature = "app")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UpdateCheckResult {
+    /// The remote head differs from the last fetched head; an update is
+    /// available to fetch.
     Updated,
+    /// The remote head matches the fetched head — or the check was
+    /// throttled and no update was already pending.
     Unchanged,
+    /// The check was throttled and no remote head has been observed yet,
+    /// so nothing is known either way.
     Deferred,
+    /// An update was observed earlier, but its fetch-backoff has not
+    /// expired yet, so the fetch is postponed.
     FetchDeferred,
+    /// The check failed (network or API error); a backoff was recorded.
     Unavailable,
 }
 
+/// Throttle and backoff timings (all in seconds) for update checks;
+/// see [`check_for_updates`] and [`defer_update_fetch`].
 #[cfg(feature = "app")]
 #[derive(Debug, Clone, Copy)]
 pub struct UpdatePollPolicy {
+    /// Minimum interval between remote checks after a successful check.
     pub check_interval_secs: u64,
+    /// Exponential-backoff base after a failed check.
     pub failure_backoff_base_secs: u64,
+    /// Cap on the check-failure backoff.
     pub failure_backoff_max_secs: u64,
+    /// Exponential-backoff base after a failed fetch of an observed update.
     pub fetch_backoff_base_secs: u64,
+    /// Cap on the fetch-failure backoff.
     pub fetch_backoff_max_secs: u64,
 }
 
@@ -65,29 +95,49 @@ impl Default for UpdatePollPolicy {
     }
 }
 
+/// Persisted per-repository update-check state (one JSON file per repo).
 #[cfg(feature = "app")]
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct UpdateCheckState {
+    /// ETag of the last successful commits response, resent as
+    /// `If-None-Match` so an unchanged head costs a `304`, not a download.
     etag: Option<String>,
+    /// Latest remote head SHA seen by a check, fetched or not.
     observed_head: Option<String>,
+    /// Head SHA whose recipes have actually been fetched and shown.
+    /// `observed_head != consumed_head` means an update is pending; the
+    /// first observation sets both equal so an existing checkout is not
+    /// spuriously reported as updated.
     consumed_head: Option<String>,
+    /// Consecutive failed checks (drives the exponential backoff).
     failures: u32,
+    /// Earliest unix-seconds time of the next remote check.
     next_check_at: u64,
+    /// Consecutive failed fetches of an observed update.
     #[serde(default)]
     fetch_failures: u32,
+    /// Earliest unix-seconds time of the next fetch attempt for an
+    /// observed-but-unfetched update.
     #[serde(default)]
     next_fetch_at: u64,
 }
 
+/// The one field of a GitHub API commit object that update checks need.
 #[cfg(feature = "app")]
 #[derive(serde::Deserialize)]
 struct CommitSummary {
+    /// Commit hash (`sha`) of the branch head.
     sha: String,
 }
 
 /// Check GitHub's current default-branch head without fetching repository data.
-/// Checks are throttled to one per 30 minutes, with exponential backoff after
-/// network or API failures (capped at six hours).
+/// Checks are throttled to one per `policy.check_interval_secs`, with
+/// exponential backoff after network or API failures (capped at six hours
+/// by the default policy).
+///
+/// Network and API failures are reported as
+/// [`UpdateCheckResult::Unavailable`], not `Err`; `Err` is reserved for an
+/// invalid repository URL or an unreadable/unwritable state file.
 #[cfg(feature = "app")]
 pub fn check_for_updates(url: &str, policy: UpdatePollPolicy) -> Result<UpdateCheckResult, String> {
     let repository = normalize_github_url(url)?;
@@ -214,6 +264,10 @@ pub fn defer_update_fetch(url: &str, policy: UpdatePollPolicy) {
     let _ = save_update_check_state(&repository, &state);
 }
 
+/// Record a failed check in `state`: bump the consecutive-failure count
+/// (capped at 5) and schedule the next check after an exponentially
+/// backed-off delay. Persisting is best-effort (errors are ignored, as
+/// in the other state updates).
 #[cfg(feature = "app")]
 fn defer_after_failure(
     repository: &GithubRepository,
@@ -230,6 +284,8 @@ fn defer_after_failure(
     let _ = save_update_check_state(repository, state);
 }
 
+/// Current time in unix seconds, for update-check scheduling; `0` if the
+/// system clock is before the epoch.
 #[cfg(feature = "app")]
 fn update_check_now() -> u64 {
     SystemTime::now()
@@ -238,6 +294,8 @@ fn update_check_now() -> u64 {
         .unwrap_or(0)
 }
 
+/// State file for one repository:
+/// `<app data dir>/update-checks/<owner>/<name>.json`.
 #[cfg(feature = "app")]
 fn update_check_path(repository: &GithubRepository) -> Result<PathBuf, String> {
     Ok(app_data_dir()?
@@ -246,6 +304,8 @@ fn update_check_path(repository: &GithubRepository) -> Result<PathBuf, String> {
         .join(format!("{}.json", repository.name)))
 }
 
+/// Load persisted state; a repository with no state file yet starts
+/// from the default (empty) state.
 #[cfg(feature = "app")]
 fn load_update_check_state(repository: &GithubRepository) -> Result<UpdateCheckState, String> {
     let path = update_check_path(repository)?;
@@ -256,6 +316,8 @@ fn load_update_check_state(repository: &GithubRepository) -> Result<UpdateCheckS
     serde_json::from_str(&contents).map_err(|error| error.to_string())
 }
 
+/// Persist state as JSON, atomically (sibling temp file + rename,
+/// creating parent directories), like the timers file.
 #[cfg(feature = "app")]
 fn save_update_check_state(
     repository: &GithubRepository,
@@ -270,10 +332,15 @@ fn save_update_check_state(
     fs::rename(temporary, path).map_err(|error| error.to_string())
 }
 
+/// A GitHub repository identity, normalized from user input
+/// (see [`normalize_github_url`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct GithubRepository {
+    /// Canonical clone URL: `https://github.com/<owner>/<name>.git`.
     url: String,
+    /// Repository owner (user or organization login).
     owner: String,
+    /// Repository name, without the `.git` suffix.
     name: String,
 }
 
@@ -333,7 +400,18 @@ pub fn disconnect(url: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Normalize user-entered repository text to a [`GithubRepository`].
+///
+/// Accepts `owner/repository` shorthand and `github.com` /
+/// `www.github.com` URLs over http or https, with an optional `.git`
+/// suffix, trailing slash, and surrounding whitespace. Anything else —
+/// empty input, a single segment, extra path segments (e.g. a file path
+/// inside the repo), or owner/name segments containing characters other
+/// than alphanumeric, `-`, `_`, `.` (including `.`/`..`) — is rejected
+/// with a user-facing error message.
 fn normalize_github_url(input: &str) -> Result<GithubRepository, String> {
+    // Every accepted URL prefix for github.com, with and without `www.`
+    // and over http or https; anything else must be the bare shorthand.
     const HOST_PREFIXES: [&str; 6] = [
         "https://github.com/",
         "https://www.github.com/",
@@ -380,22 +458,33 @@ fn normalize_github_url(input: &str) -> Result<GithubRepository, String> {
 #[path = "repository_tests.rs"]
 mod tests;
 
+/// App-private data directory (`ProjectDirs` for
+/// `org.cooklang` / "Cooklang Client"); everything the app persists —
+/// checkouts, settings, timers, update-check state — lives under here.
+/// Errors when the platform provides no data directory.
 pub(crate) fn app_data_dir() -> Result<PathBuf, String> {
     let project = robius_directories::ProjectDirs::from("org", "cooklang", "Cooklang Client")
         .ok_or_else(|| "The app data directory is unavailable on this device.".to_owned())?;
     Ok(project.data_local_dir().to_owned())
 }
 
+/// Checkout directory for one repository:
+/// `<app data dir>/collections/<owner>/<name>`.
 fn collection_path(owner: &str, name: &str) -> Result<PathBuf, String> {
     Ok(app_data_dir()?.join("collections").join(owner).join(name))
 }
 
+/// File remembering the connected repository's URL
+/// (`<app data dir>/connected-repository`), falling back to a temp
+/// directory when the app data directory is unavailable.
 fn settings_path() -> PathBuf {
     app_data_dir()
         .unwrap_or_else(|_| std::env::temp_dir().join("cooklang-client"))
         .join("connected-repository")
 }
 
+/// Remember the connected repository's URL, atomically (sibling temp
+/// file + rename, creating parent directories).
 fn save_url(url: &str) -> Result<(), String> {
     let path = settings_path();
     fs::create_dir_all(path.parent().expect("settings file has a parent"))
@@ -405,6 +494,10 @@ fn save_url(url: &str) -> Result<(), String> {
     fs::rename(temporary, path).map_err(|error| error.to_string())
 }
 
+/// Refresh a checkout in place without ever leaving a half-cloned tree
+/// at `destination`: clone into a uniquely named sibling, rename the old
+/// checkout aside as a backup, rename the new one in (restoring the
+/// backup if that rename fails), then delete the backup.
 fn refresh_checkout(url: &str, destination: &Path) -> Result<(), String> {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -517,6 +610,9 @@ pub fn read_recipes(root: impl AsRef<Path>) -> io::Result<Vec<RecipeFile>> {
     Ok(recipes)
 }
 
+/// Recursively append, to `paths`, the paths of regular files with an
+/// exact `.cook` extension under `directory`, relative to `root`.
+/// Directory-read errors are propagated to the caller.
 fn collect_recipe_paths(root: &Path, directory: &Path, paths: &mut Vec<PathBuf>) -> io::Result<()> {
     for entry in fs::read_dir(directory)? {
         let entry = entry?;

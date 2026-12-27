@@ -1,5 +1,7 @@
 use super::{GithubRepository, normalize_github_url};
 
+/// Normalize `input`, panicking unless it is an accepted form; the
+/// rejection cases assert on [`normalize_github_url`] directly.
 fn normalized(input: &str) -> GithubRepository {
     normalize_github_url(input).expect("input should be accepted")
 }
