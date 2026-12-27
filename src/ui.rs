@@ -1142,21 +1142,6 @@ fn sign_out_github(mut state: Signal<BrowserState>) {
     }
 }
 
-fn refresh_collection(state: Signal<BrowserState>) {
-    if state.read().loading {
-        return;
-    }
-    let Some(url) = state
-        .read()
-        .collection
-        .as_ref()
-        .map(|collection| collection.url.clone())
-    else {
-        return;
-    };
-    run_collection_operation(state, move || repository::connect_or_refresh(&url));
-}
-
 /// Run the throttled background update check for the connected
 /// collection, at most once per list visit (the
 /// `BrowserState::list_check_started` guard) and never concurrently
