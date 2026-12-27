@@ -1,3 +1,12 @@
+//! Dioxus app shell: screens, components, and the global signal state
+//! (browser + timers) that wires them to the library crate.
+//!
+//! This module is rendering only — every decision that can be unit-tested
+//! on the host lives in `cooklang_client::{recipe_view, repository,
+//! timers}`. Blocking repository operations run on background threads
+//! (see [`run_collection_operation`]) so the UI never blocks on the
+//! network or disk.
+
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -12,22 +21,47 @@ use cooklang_client::repository::{Collection, RecipeFile};
 use cooklang_client::timers::TimerEntry;
 use cooklang_client::{repository, timers};
 
+/// All state owned by the root [`App`] screen, kept in a single signal
+/// so components receive snapshots and event handlers mutate one place.
 #[derive(Default)]
 struct BrowserState {
+    /// Connected collection being browsed; `None` shows the setup form.
     collection: Option<Collection>,
+    /// Current text of the repository URL input (prefilled from the
+    /// saved collection at startup).
     repository_input: String,
+    /// Recipe-list filter text (title/tag substring, case-insensitive).
     search: String,
+    /// Path (relative to the checkout) of the open recipe; `None` shows
+    /// the collection browser.
     selected_recipe: Option<PathBuf>,
+    /// A repository operation is in flight; disables controls and makes
+    /// duplicate operations no-ops.
     loading: bool,
+    /// The shown collection may no longer match the remote (restored
+    /// from disk at startup, or a newer head was observed).
     stale: bool,
+    /// Last user-facing error (load, connect/refresh, or disconnect).
     error: Option<String>,
+    /// A newer remote head exists; Refresh (or the automatic fetch)
+    /// will download it.
     update_available: bool,
+    /// A background [`check_collection_updates`] remote check is running.
     update_checking: bool,
+    /// One-shot guard so the list screen auto-checks for updates once
+    /// per visit (reset when a recipe is opened).
     list_check_started: bool,
+    /// Incremented for every repository operation; async completions
+    /// capture the generation at start and discard their result if a
+    /// newer operation has superseded them.
     refresh_generation: u64,
 }
 
 impl BrowserState {
+    /// Initial state for [`App`]: restore the saved collection if there
+    /// is one (marked [`stale`](Self::stale), since it may be behind the
+    /// remote), otherwise the empty setup screen; a load failure is
+    /// surfaced as [`error`](Self::error) instead of panicking.
     fn load() -> Self {
         match repository::load_saved_collection() {
             Ok(Some(collection)) => Self {
@@ -60,13 +94,21 @@ static TIMER_TICK: GlobalSignal<u64> = Signal::global(|| 0u64);
 /// A timer tapped in a step that has no authored (or usable) duration.
 static TIMER_PROMPT: GlobalSignal<Option<TimerPrompt>> = Signal::global(|| None);
 
+/// A tapped timer that has no authored (or usable) duration, awaiting
+/// the duration prompt modal ([`TIMER_PROMPT`]).
 #[derive(Clone, PartialEq)]
 struct TimerPrompt {
+    /// Timer id (`"<recipe path>#<timer index>"`), as used in [`ACTIVE_TIMERS`].
     id: String,
+    /// Title of the recipe the timer belongs to (shown in the modal).
     recipe_title: String,
+    /// Authored timer name, or `"Timer"` when unnamed.
     label: String,
 }
 
+/// Initializer for the [`ACTIVE_TIMERS`] global signal: load persisted
+/// timers, dropping any already announced before the app was killed
+/// (and re-persisting without them, on a best-effort basis).
 fn load_active_timers() -> Vec<TimerEntry> {
     let mut entries = timers::load_timers();
     let saved_count = entries.len();
@@ -79,6 +121,8 @@ fn load_active_timers() -> Vec<TimerEntry> {
     entries
 }
 
+/// Write the current [`ACTIVE_TIMERS`] snapshot to disk. Failures are
+/// only logged: the in-memory list stays authoritative for this session.
 fn persist_timers() {
     let snapshot = ACTIVE_TIMERS.read().clone();
     if let Err(error) = timers::save_timers(&snapshot) {
@@ -86,6 +130,7 @@ fn persist_timers() {
     }
 }
 
+/// Show (`Some`) or dismiss (`None`) the duration prompt modal.
 fn set_timer_prompt(prompt: Option<TimerPrompt>) {
     TIMER_PROMPT.with_mut(|current| *current = prompt);
 }
@@ -307,6 +352,11 @@ fn announce_finished_timer(chimes: usize) {
     dioxus::document::eval(&script);
 }
 
+/// Root component, launched by `main` via `dioxus::launch`.
+///
+/// Renders the repository setup form until a collection is connected,
+/// then the collection browser or the open recipe, plus the timer
+/// duration prompt modal whenever one is pending.
 #[component]
 pub fn App() -> Element {
     let mut state = use_signal(BrowserState::load);
@@ -372,6 +422,9 @@ pub fn App() -> Element {
     }
 }
 
+/// Connect form shown when no collection is connected: a GitHub
+/// repository URL field wired to `on_input`, submitted (button or form
+/// submit) via `on_connect`; disabled while `loading`.
 #[component]
 fn RepositorySetup(
     input: String,
@@ -406,6 +459,9 @@ fn RepositorySetup(
     }
 }
 
+/// Recipe list screen: search box, stale/update status notices, and
+/// one [`RecipeRow`] per recipe matching the search text. Fires the
+/// one-shot `on_check_updates` check when it first appears.
 #[component]
 fn CollectionBrowser(
     collection: Collection,
@@ -511,6 +567,8 @@ fn CollectionBrowser(
     }
 }
 
+/// One tappable row in the recipe list: title (plus its file path when
+/// another recipe shares the title), tags and total time when known.
 #[component]
 fn RecipeRow(
     recipe: RecipeFile,
@@ -541,6 +599,8 @@ fn RecipeRow(
     }
 }
 
+/// Centered placeholder (heading + explanation) for empty states:
+/// no recipes in the repository, no search matches, a missing recipe.
 #[component]
 fn EmptyState(title: &'static str, detail: &'static str) -> Element {
     rsx! {
@@ -552,6 +612,10 @@ fn EmptyState(title: &'static str, detail: &'static str) -> Element {
     }
 }
 
+/// Opened-recipe page: metadata header, ingredients list, method steps
+/// (timer steps rendered as tappable pills by [`render_step_item`]),
+/// rendered notes, notices for finished timers, and the [`TimerBar`].
+/// A recipe that failed to parse falls back to its raw source.
 #[component]
 fn RecipeDetail(recipe: Option<RecipeFile>, on_back: EventHandler<MouseEvent>) -> Element {
     let Some(recipe_file) = recipe else {
@@ -896,11 +960,15 @@ fn TimerPromptModal(prompt: TimerPrompt) -> Element {
     }
 }
 
+/// Connect to (or refresh) the repository named by the URL input,
+/// via [`run_collection_operation`].
 fn connect_collection(state: Signal<BrowserState>) {
     let url = state.read().repository_input.clone();
     run_collection_operation(state, move || repository::connect_or_refresh(&url));
 }
 
+/// Re-fetch the already-connected collection; a no-op while an
+/// operation is loading or when nothing is connected.
 fn refresh_collection(state: Signal<BrowserState>) {
     if state.read().loading {
         return;
@@ -916,6 +984,17 @@ fn refresh_collection(state: Signal<BrowserState>) {
     run_collection_operation(state, move || repository::connect_or_refresh(&url));
 }
 
+/// Run the throttled background update check for the connected
+/// collection, at most once per list visit (the
+/// `BrowserState::list_check_started` guard) and never concurrently
+/// with itself or another operation.
+///
+/// The blocking [`repository::check_for_updates`] runs on a thread; its
+/// result is applied with the generation captured here, so a state
+/// change mid-check discards an `Updated` verdict rather than acting on
+/// it. `Updated` automatically fetches the new checkout (recording a
+/// fetch deferral on failure); `FetchDeferred` surfaces the pending
+/// update without fetching; `Unchanged` clears the stale flag.
 fn check_collection_updates(mut state: Signal<BrowserState>) {
     if state.read().list_check_started {
         return;
@@ -988,6 +1067,15 @@ fn check_collection_updates(mut state: Signal<BrowserState>) {
     });
 }
 
+/// Run a blocking repository operation on a background thread and
+/// apply its outcome to `state`.
+///
+/// Sets `loading`, clears any previous error, and bumps
+/// [`BrowserState::refresh_generation`] (returning early if an operation
+/// is already running). A successful fetch also marks the update seen
+/// ([`repository::mark_update_seen`]) on the worker thread before the
+/// result is sent back; failures keep the current collection (if any),
+/// mark it stale, and surface the error message.
 fn run_collection_operation(
     mut state: Signal<BrowserState>,
     operation: impl FnOnce() -> Result<Collection, String> + Send + 'static,
@@ -1037,6 +1125,10 @@ fn run_collection_operation(
     });
 }
 
+/// Disconnect the current collection on a background thread: delete
+/// its checkout and saved selection. On success the state resets to
+/// the setup screen; on failure the collection stays and the error is
+/// shown.
 fn disconnect_collection(mut state: Signal<BrowserState>) {
     let Some(url) = state
         .read()

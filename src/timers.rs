@@ -148,6 +148,10 @@ pub fn timer_duration_secs(quantity: Option<&Quantity>) -> Option<u64> {
 }
 
 /// Resolve the lower endpoint used for a range timer's early chime.
+///
+/// Returns the range's start in seconds only when the quantity is a range
+/// whose lower bound converts to a shorter positive duration than its
+/// upper bound; `None` for non-ranges and unusable quantities.
 pub fn timer_range_early_secs(quantity: Option<&Quantity>) -> Option<u64> {
     let quantity = quantity?;
     let Value::Range { start, end } = quantity.value() else {
@@ -158,6 +162,12 @@ pub fn timer_range_early_secs(quantity: Option<&Quantity>) -> Option<u64> {
     (start < end).then_some(start)
 }
 
+/// Convert an authored numeric value + unit to whole seconds.
+///
+/// Recognizes `s`/`sec(s)`/`second(s)`, `m`/`min(s)`/`minute(s)`,
+/// `h`/`hr(s)`/`hour(s)`, and `d`/`day(s)` (case-insensitive); a missing
+/// unit means minutes. Unknown units, non-finite values, and results that
+/// round to zero seconds yield `None` (the caller asks the user instead).
 fn quantity_value_secs(value: f64, unit: Option<&str>) -> Option<u64> {
     let minutes = match unit {
         Some(unit) => match unit.to_ascii_lowercase().as_str() {
@@ -200,12 +210,16 @@ pub fn save_timers(timers: &[TimerEntry]) -> Result<(), String> {
     write_timers(&timers_file_path(), timers)
 }
 
+/// Persisted timers file (`<app data dir>/timers.json`), falling back to
+/// a temp directory when the app data directory is unavailable.
 fn timers_file_path() -> PathBuf {
     crate::repository::app_data_dir()
         .unwrap_or_else(|_| std::env::temp_dir().join("cooklang-client"))
         .join("timers.json")
 }
 
+/// Read timers from `path`; a missing, unreadable, or corrupt file
+/// counts as no timers (restoring must never fail the app launch).
 fn read_timers(path: &Path) -> Vec<TimerEntry> {
     std::fs::read_to_string(path)
         .ok()
@@ -213,6 +227,9 @@ fn read_timers(path: &Path) -> Vec<TimerEntry> {
         .unwrap_or_default()
 }
 
+/// Persist timers to `path` as JSON, atomically: write a sibling temp
+/// file (creating parent directories) and rename it over `path`, so an
+/// app kill mid-write cannot leave a truncated timers file behind.
 fn write_timers(path: &Path, timers: &[TimerEntry]) -> Result<(), String> {
     std::fs::create_dir_all(path.parent().expect("timers file has a parent"))
         .map_err(|error| error.to_string())?;

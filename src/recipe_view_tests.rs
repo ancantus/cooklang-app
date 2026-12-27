@@ -104,10 +104,12 @@ fn step_items_resolve_to_their_display_text() {
     );
 }
 
+/// Expected plain-prose note segment.
 fn text(segment: &str) -> NoteSegment {
     NoteSegment::Text(segment.to_owned())
 }
 
+/// Expected link note segment with display `label` and target `href`.
 fn link(label: &str, href: &str) -> NoteSegment {
     NoteSegment::Link {
         href: href.to_owned(),

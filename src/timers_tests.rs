@@ -1,11 +1,14 @@
 use super::*;
 use cooklang::quantity::Number;
 
+/// Build a quantity from `value`/`unit` and resolve it through
+/// [`timer_duration_secs`], as a recipe timer would be resolved.
 fn seconds(value: Value, unit: Option<&str>) -> Option<u64> {
     let quantity = Quantity::new(value, unit.map(str::to_owned));
     timer_duration_secs(Some(&quantity))
 }
 
+/// Wrap a plain `f64` as a regular numeric cooklang [`Value`].
 fn number(value: f64) -> Value {
     Value::Number(Number::Regular(value))
 }

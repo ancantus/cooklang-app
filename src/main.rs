@@ -1,7 +1,13 @@
-// The repository logic lives in the library crate so its unit tests can run
-// on the host without the GUI dependency tree (see Cargo.toml features).
+//! Binary crate: the Android entry point of the app.
+//!
+//! Deliberately thin — it initializes platform services and launches the
+//! Dioxus UI ([`ui::App`]). All logic that can be tested on the host lives
+//! in the library crate (`cooklang_client`), so the unit tests there run
+//! without the GUI dependency tree (see Cargo.toml features).
 mod ui;
 
+/// Entry point: initialize the TLS platform verifier on Android, then
+/// launch the Dioxus app ([`ui::App`]).
 fn main() {
     #[cfg(target_os = "android")]
     init_rustls_platform_verifier();

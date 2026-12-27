@@ -19,15 +19,24 @@ use crate::repository::RecipeFile;
 /// Metadata shown on the recipe list and detail views.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RecipeSummary {
+    /// Authored `tags` metadata, split into individual tags.
     pub tags: Option<Vec<String>>,
+    /// Authored `description` metadata.
     pub description: Option<String>,
+    /// Authored `servings` metadata, kept as written (e.g. `"4"` or `"4-6"`).
     pub servings: Option<String>,
+    /// `prep time` metadata in minutes, with any authored unit resolved.
     pub prep_time: Option<u32>,
+    /// `cook time` metadata in minutes, with any authored unit resolved.
     pub cook_time: Option<u32>,
+    /// Total time in minutes (prep + cook) as resolved by the parser.
     pub total_time: Option<u32>,
 }
 
 impl RecipeSummary {
+    /// Summarize a parsed recipe's metadata; times are normalized to
+    /// minutes through the default [`Converter`], so an authored
+    /// `1h` prep time reads as 60.
     pub fn from_recipe(recipe: &Recipe) -> Self {
         let converter = Converter::default();
         Self {
@@ -63,9 +72,13 @@ pub fn recipe_summary(recipe: &RecipeFile) -> RecipeSummary {
 /// One row of the ingredients list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListedIngredient {
+    /// Formatted quantity (amount + unit), empty when none was authored.
     pub amount: String,
+    /// Display name of the ingredient (alias resolved, marker stripped).
     pub name: String,
+    /// Authored note in parentheses, if any (e.g. `prepared` in `@egg{}(prepared)`).
     pub note: Option<String>,
+    /// Whether the ingredient was marked optional (`?` modifier).
     pub optional: bool,
 }
 
@@ -114,7 +127,9 @@ pub fn step_item_text(recipe: &Recipe, item: &Item) -> String {
 
 /// One named (or unnamed) section of the method, with its steps.
 pub struct MethodSection<'a> {
+    /// Section heading (`=` aisle), or `None` for the leading unnamed part.
     pub name: Option<&'a str>,
+    /// Steps in authored order; text blocks are excluded (see [`note_texts`]).
     pub steps: Vec<&'a Step>,
 }
 
@@ -258,6 +273,8 @@ fn render_note_item(recipe: &Recipe, item: &Item) -> String {
     }
 }
 
+/// Render a component as `"quantity name"`, omitting whichever part is
+/// absent (or an empty name, for anonymous timers).
 fn quantity_name(quantity: Option<&Quantity>, name: &str) -> String {
     match quantity {
         Some(quantity) if name.is_empty() => quantity.to_string(),
@@ -266,6 +283,8 @@ fn quantity_name(quantity: Option<&Quantity>, name: &str) -> String {
     }
 }
 
+/// Append an authored note as `" (note)"`; a missing or whitespace-only
+/// note leaves `rendered` unchanged.
 fn with_note(mut rendered: String, note: &Option<String>) -> String {
     if let Some(note) = note
         .as_deref()
@@ -280,8 +299,14 @@ fn with_note(mut rendered: String, note: &Option<String>) -> String {
 /// One fragment of a rendered note: plain prose or a collapsed link.
 #[derive(Debug, PartialEq)]
 pub enum NoteSegment {
+    /// Plain prose between links.
     Text(String),
-    Link { href: String, label: String },
+    Link {
+        /// Complete URL to open when the link is tapped.
+        href: String,
+        /// Compact display text (host, plus `/…` when the URL has a path).
+        label: String,
+    },
 }
 
 /// Split a rendered note into prose and clickable links.
