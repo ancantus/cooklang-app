@@ -222,6 +222,6 @@ fn write_timers(path: &Path, timers: &[TimerEntry]) -> Result<(), String> {
     std::fs::rename(&temporary, path).map_err(|error| error.to_string())
 }
 
-#[cfg(test)]
+#[cfg(any(test, docsrs))]
 #[path = "timers_tests.rs"]
 mod tests;

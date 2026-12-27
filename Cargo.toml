@@ -17,6 +17,12 @@ app = ["dep:dioxus", "dep:jni", "dep:ndk-context", "dep:rustls-platform-verifier
 name = "cooklang_client"
 path = "src/lib.rs"
 
+# `docsrs` is set via RUSTDOCFLAGS only for the CI documentation build (see
+# .github/workflows/ci.yml) so the `#[cfg(any(test, docsrs))]` test submodules
+# are documented too; declare it so normal builds don't warn about it.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(docsrs)"] }
+
 [[bin]]
 name = "cooklang-client-android"
 path = "src/main.rs"

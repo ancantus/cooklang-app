@@ -359,6 +359,6 @@ fn collapsed_url_label(url: &str) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, docsrs))]
 #[path = "recipe_view_tests.rs"]
 mod tests;
