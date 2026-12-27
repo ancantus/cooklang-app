@@ -63,13 +63,17 @@ jobs:
       # The --no-default-features host checks above never compile the Dioxus
       # app shell (src/main.rs, src/ui.rs), so lint and document it here for
       # the Android target using the NDK clang env exported by android-env.sh.
+      # cargo doc has no --all-targets/--tests flag, so the `cfg(test)` test
+      # submodules would be skipped entirely; the docsrs cfg (passed only to
+      # rustdoc here, declared in Cargo.toml [lints]) pulls those modules into
+      # the library docs, and `--lib --bins` documents the binary crate
+      # (main.rs + the private ui module) alongside the library by
+      # construction rather than by cargo doc's default target selection.
       - name: Clippy and documentation (Android target)
         run: |
           source ./android-env.sh
           cargo clippy --locked --target aarch64-linux-android --all-targets -- -D warnings
-          cargo doc --locked --target aarch64-linux-android --no-deps --document-private-items
-        env:
-          RUSTDOCFLAGS: -D warnings
+          RUSTDOCFLAGS="--cfg docsrs -D warnings" cargo doc --locked --target aarch64-linux-android --lib --bins --no-deps --document-private-items
       - name: Install Dioxus CLI
         run: source ./android-env.sh && install_dioxus_cli
       - name: Configure rustls verifier dependency for Gradle

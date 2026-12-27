@@ -376,7 +376,7 @@ fn normalize_github_url(input: &str) -> Result<GithubRepository, String> {
     })
 }
 
-#[cfg(test)]
+#[cfg(any(test, docsrs))]
 #[path = "repository_tests.rs"]
 mod tests;
 
