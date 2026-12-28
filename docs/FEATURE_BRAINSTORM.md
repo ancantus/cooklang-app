@@ -4,7 +4,7 @@ Recorded: 2026-12-29
 
 This is a brainstorming record, not a set of locked decisions. Ordering is
 explicitly undecided ("just brainstorming"); candidate slices below are not a
-roadmap sequence. Decisions in `PLAN.md` remain authoritative where they
+roadmap sequence. Decisions in `../PLAN.md` remain authoritative where they
 conflict with anything here.
 
 ## Who this is for and the main moment
@@ -34,7 +34,7 @@ conflict with anything here.
   read-only detail view (ingredients, method, notes, timers).
 - Concurrent recipe timers already exist: tap a timer pill in a step, docked
   timer bar with pause/+1min/restart/dismiss, persisted wall-clock deadlines,
-  completion beep in-app (see `PLAN.md` D-28/D-29).
+  completion beep in-app (see `../PLAN.md` D-28/D-29).
 - Refresh on open/manual, throttled background check for a new head, stale
   offline state. No editing, no push, no serving scaler, no checklists yet.
 
