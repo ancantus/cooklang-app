@@ -65,12 +65,7 @@ fn listed_ingredients_keep_amount_name_note_and_optional() {
                 Some("fine sea salt".to_owned()),
                 false,
             ),
-            (
-                "1 tsp".to_owned(),
-                "sesame oil".to_owned(),
-                None,
-                true,
-            ),
+            ("1 tsp".to_owned(), "sesame oil".to_owned(), None, true,),
             ("2".to_owned(), "spring onions".to_owned(), None, false),
         ]
     );

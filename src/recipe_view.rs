@@ -344,29 +344,30 @@ fn parse_temp_unit(input: &str) -> Option<(TempUnit, usize)> {
     let mut pos = count_leading_ascii_ws(input);
     let rest = &input[pos..];
 
-    let had_degree_word = if let Some(after) = rest.strip_prefix('°').or_else(|| rest.strip_prefix('º')) {
-        pos += rest.len() - after.len();
-        true
-    } else {
-        let lower = rest.to_ascii_lowercase();
-        if lower.starts_with("degrees") {
-            pos += "degrees".len();
-            true
-        } else if lower.starts_with("deg.") {
-            pos += "deg.".len();
-            true
-        } else if lower.starts_with("deg")
-            && !lower[3..]
-                .chars()
-                .next()
-                .is_some_and(|ch| ch.is_ascii_alphabetic())
-        {
-            pos += "deg".len();
+    let had_degree_word =
+        if let Some(after) = rest.strip_prefix('°').or_else(|| rest.strip_prefix('º')) {
+            pos += rest.len() - after.len();
             true
         } else {
-            false
-        }
-    };
+            let lower = rest.to_ascii_lowercase();
+            if lower.starts_with("degrees") {
+                pos += "degrees".len();
+                true
+            } else if lower.starts_with("deg.") {
+                pos += "deg.".len();
+                true
+            } else if lower.starts_with("deg")
+                && !lower[3..]
+                    .chars()
+                    .next()
+                    .is_some_and(|ch| ch.is_ascii_alphabetic())
+            {
+                pos += "deg".len();
+                true
+            } else {
+                false
+            }
+        };
 
     if had_degree_word {
         pos += count_leading_ascii_ws(&input[pos..]);
