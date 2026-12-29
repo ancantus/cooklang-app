@@ -375,7 +375,7 @@ pub fn connect_or_refresh(input: &str) -> Result<Collection, String> {
         fs::create_dir_all(destination.parent().expect("collection path has a parent"))
             .map_err(|error| error.to_string())?;
         clone_github_repository(&repository.url, &destination, None)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| format_error_chain(error.as_ref()))?;
     }
 
     let recipes = read_recipes(&destination).map_err(|error| error.to_string())?;
@@ -385,6 +385,22 @@ pub fn connect_or_refresh(input: &str) -> Result<Collection, String> {
         path: destination,
         recipes,
     })
+}
+
+/// Format an error together with its full `source()` chain so transport, TLS,
+/// and authentication failures retain their root cause in user-facing messages.
+fn format_error_chain(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut message = error.to_string();
+    let mut current = error.source();
+    while let Some(source) = current {
+        let detail = source.to_string();
+        if !detail.is_empty() && !message.contains(&detail) {
+            message.push_str(": ");
+            message.push_str(&detail);
+        }
+        current = source.source();
+    }
+    message
 }
 
 /// Remove a connected checkout and its saved repository selection.
