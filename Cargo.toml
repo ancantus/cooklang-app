@@ -11,7 +11,7 @@ default = ["app"]
 # `cargo test --no-default-features`, which skips the GUI/webview dependency
 # tree (its Linux host build needs system glib/gtk development headers).
 # `tokio` (time only) powers the timer ticker inside the Dioxus runtime.
-app = ["dep:dioxus", "dep:jni", "dep:ndk-context", "dep:rustls-platform-verifier", "dep:tokio", "dep:reqwest"]
+app = ["dep:dioxus", "dep:tokio", "dep:reqwest", "dep:webpki-root-certs"]
 
 [lib]
 name = "cooklang_client"
@@ -33,11 +33,9 @@ cooklang = { version = "0.19", default-features = false, features = ["aisle"] }
 dioxus = { version = "0.7", features = ["mobile"], optional = true }
 futures-channel = "0.3"
 gix = { version = "0.90", default-features = false, features = ["blocking-http-transport-reqwest-rust-tls", "worktree-mutation", "sha1"] }
-jni = { version = "0.22", optional = true }
-ndk-context = { version = "0.1", optional = true }
 robius-directories = "6.0.1"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"], optional = true }
-rustls-platform-verifier = { version = "=0.7.1", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", default-features = false, features = ["time"], optional = true }
+webpki-root-certs = { version = "1", optional = true }

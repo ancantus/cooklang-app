@@ -598,14 +598,12 @@ dependencies = [
  "dioxus",
  "futures-channel",
  "gix",
- "jni 0.22.5",
- "ndk-context",
  "reqwest",
  "robius-directories",
- "rustls-platform-verifier",
  "serde",
  "serde_json",
  "tokio",
+ "webpki-root-certs",
 ]
 
 [[package]]
