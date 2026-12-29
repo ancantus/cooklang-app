@@ -162,10 +162,11 @@ pub fn check_for_updates(url: &str, policy: UpdatePollPolicy) -> Result<UpdateCh
         "https://api.github.com/repos/{}/{}/commits?per_page=1",
         repository.owner, repository.name
     );
-    let client = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(12))
-        .build()
-        .map_err(|error| error.to_string())?;
+    let client = configure_reqwest_tls(
+        reqwest::blocking::Client::builder().timeout(std::time::Duration::from_secs(12)),
+    )
+    .build()
+    .map_err(|error| error.to_string())?;
     let mut request = client
         .get(endpoint)
         .header("Accept", "application/vnd.github+json")
@@ -514,6 +515,21 @@ fn refresh_checkout(url: &str, destination: &Path) -> Result<(), String> {
     fs::remove_dir_all(backup).map_err(|error| error.to_string())
 }
 
+/// Configure a `reqwest` blocking client builder to verify TLS certificates
+/// against the bundled Mozilla root store (`webpki-root-certs`) instead of
+/// Android's `CertPathValidator` via `rustls-platform-verifier`, which fails
+/// with `invalid peer certificate: Revoked` on CRL-only / OCSP-less Let's
+/// Encrypt certificates.
+#[cfg(feature = "app")]
+fn configure_reqwest_tls(
+    builder: reqwest::blocking::ClientBuilder,
+) -> reqwest::blocking::ClientBuilder {
+    let certs = webpki_root_certs::TLS_SERVER_ROOT_CERTS
+        .iter()
+        .filter_map(|cert| reqwest::Certificate::from_der(cert.as_ref()).ok());
+    builder.tls_certs_only(certs)
+}
+
 /// Shallow-clone a GitHub repository into `destination`.
 ///
 /// The optional user access token is held only by the credential callback and
@@ -531,6 +547,21 @@ pub fn clone_github_repository(
             NonZeroU32::new(1).expect("one is non-zero"),
         ))
         .configure_connection(move |connection| {
+            #[cfg(feature = "app")]
+            {
+                let options = gix::protocol::transport::client::blocking_io::http::Options {
+                    backend: Some(std::sync::Arc::new(std::sync::Mutex::new(
+                        gix::protocol::transport::client::blocking_io::http::reqwest::Options {
+                            configure_client: Some(Box::new(|builder| {
+                                Ok(configure_reqwest_tls(builder))
+                            })),
+                            configure_request: None,
+                        },
+                    ))),
+                    ..Default::default()
+                };
+                connection.set_transport_options(Box::new(options));
+            }
             let token = token.clone();
             connection.set_credentials(move |action| match action {
                 Action::Get(context)

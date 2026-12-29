@@ -4,8 +4,6 @@
 # vars, and setup helpers live in one place for local dev and CI.
 
 # Pinned Android toolchain versions ("poor man's lock file").
-# The rustls-platform-verifier AAR version is NOT pinned here — it is read
-# directly from Cargo.lock by configure_rustls_gradle.
 export ANDROID_PLATFORM="android-35"
 export ANDROID_BUILD_TOOLS="35.0.0"
 export ANDROID_NDK_VERSION="25.2.9519653"
@@ -43,31 +41,4 @@ install_android_sdk() {
 
 install_dioxus_cli() {
     cargo install dioxus-cli --version "$DIOXUS_CLI_VERSION" --locked
-}
-
-configure_rustls_gradle() {
-    local verifier_version
-    verifier_version="$(python3 - "$_cooklang_repo_root/Cargo.lock" <<'PY'
-import sys, tomllib
-lock = tomllib.load(open(sys.argv[1], "rb"))
-versions = [p["version"] for p in lock["package"] if p["name"] == "rustls-platform-verifier-android"]
-if len(versions) != 1:
-    sys.exit(f"expected exactly 1 rustls-platform-verifier-android entry in Cargo.lock, found {versions}")
-print(versions[0])
-PY
-)"
-    mkdir -p "$HOME/.gradle/init.d"
-    cat > "$HOME/.gradle/init.d/cooklang-rustls-verifier.gradle" <<EOF
-allprojects {
-    repositories {
-        maven { url 'https://github.com/rustls/rustls-platform-verifier/raw/maven-archive/android-release-support/maven/' }
-    }
-}
-gradle.projectsEvaluated {
-    def app = rootProject.subprojects.find { it.name == 'app' }
-    if (app != null) {
-        app.dependencies.add('implementation', 'org.rustls:rustls-platform-verifier:${verifier_version}')
-    }
-}
-EOF
 }
