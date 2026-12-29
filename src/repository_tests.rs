@@ -1,4 +1,42 @@
-use super::{GithubRepository, normalize_github_url};
+use std::fmt;
+
+use super::{GithubRepository, format_error_chain, normalize_github_url};
+
+#[derive(Debug)]
+struct TestError {
+    message: &'static str,
+    source: Option<Box<dyn std::error::Error + 'static>>,
+}
+
+impl fmt::Display for TestError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.message)
+    }
+}
+
+impl std::error::Error for TestError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.source.as_deref()
+    }
+}
+
+#[test]
+fn format_error_chain_includes_nested_sources() {
+    let error = TestError {
+        message: "Transport handshake failed",
+        source: Some(Box::new(TestError {
+            message: "HTTP request failed",
+            source: Some(Box::new(TestError {
+                message: "certificate verify failed",
+                source: None,
+            })),
+        })),
+    };
+    assert_eq!(
+        format_error_chain(&error),
+        "Transport handshake failed: HTTP request failed: certificate verify failed"
+    );
+}
 
 /// Normalize `input`, panicking unless it is an accepted form; the
 /// rejection cases assert on [`normalize_github_url`] directly.
