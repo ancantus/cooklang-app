@@ -10,12 +10,12 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use cooklang::{Item, Recipe};
+use cooklang::Recipe;
 use dioxus::prelude::*;
 
 use cooklang_client::recipe_view::{
-    NoteSegment, RecipeSummary, listed_ingredients, method_sections, note_segments, note_texts,
-    recipe_summary, step_item_text,
+    NoteSegment, RecipeSummary, StepFragment, listed_ingredients, method_sections, note_segments,
+    note_texts, recipe_summary, step_fragments,
 };
 use cooklang_client::repository::{Collection, RecipeFile};
 use cooklang_client::timers::TimerEntry;
@@ -689,7 +689,7 @@ fn RecipeDetail(recipe: Option<RecipeFile>, on_back: EventHandler<MouseEvent>) -
                         ul { class: "ingredient-list",
                             for ingredient in &listed {
                                 li {
-                                    span { class: "ingredient-amount", "{ingredient.amount}" }
+                                    span { class: "ingredient-amount", "{ingredient.amount()}" }
                                     span { class: "ingredient-name", "{ingredient.name}" }
                                     if let Some(note) = &ingredient.note { span { class: "ingredient-note", "{note}" } }
                                     if ingredient.optional { span { class: "optional-label", "optional" } }
@@ -706,8 +706,8 @@ fn RecipeDetail(recipe: Option<RecipeFile>, on_back: EventHandler<MouseEvent>) -
                         ol { class: "method-steps",
                             for step in section.steps {
                                 li { class: "method-step",
-                                    for item in step.items.iter() {
-                                        {render_step_item(parsed, &recipe_path, &recipe_title, item, &timers_snapshot)}
+                                    for fragment in step_fragments(parsed, step) {
+                                        {render_step_fragment(parsed, &recipe_path, &recipe_title, &fragment, &timers_snapshot)}
                                     }
                                 }
                             }
@@ -745,21 +745,22 @@ fn RecipeDetail(recipe: Option<RecipeFile>, on_back: EventHandler<MouseEvent>) -
     }
 }
 
-/// Render one step item as text or, for timers, as a tappable pill.
+/// Render one step fragment as text, a temperature pill, or (for timers)
+/// an interactive pill.
 ///
-/// Tapping starts the timer with its authored duration; a timer without a
+/// Tapping a timer starts it with its authored duration; a timer without a
 /// usable duration opens the duration prompt instead. While a timer is
 /// counting or paused, tapping does nothing — its controls live on the chip in
 /// the timer bar. Tapping a finished timer restarts it.
-fn render_step_item(
+fn render_step_fragment(
     recipe: &Recipe,
     recipe_path: &str,
     recipe_title: &str,
-    item: &Item,
+    fragment: &StepFragment,
     timers_snapshot: &[TimerEntry],
 ) -> Element {
-    match item {
-        Item::Timer { index } => {
+    match fragment {
+        StepFragment::Timer(index) => {
             let Some(timer) = recipe.timers.get(*index) else {
                 return rsx! {};
             };
@@ -812,7 +813,13 @@ fn render_step_item(
                 }
             }
         }
-        other => rsx! { "{step_item_text(recipe, other)}" },
+        StepFragment::Temp(temp) => rsx! {
+            span { class: "inline-temp", "{temp.raw}" }
+        },
+        StepFragment::InlineQuantity(quantity) => rsx! { "{quantity}" },
+        StepFragment::Text(value)
+        | StepFragment::Ingredient(value)
+        | StepFragment::Cookware(value) => rsx! { "{value}" },
     }
 }
 

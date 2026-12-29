@@ -52,27 +52,26 @@ fn listed_ingredients_keep_amount_name_note_and_optional() {
         "Season with @salt{1%tsp}(fine sea salt), \
          @?sesame oil{1%tsp} and @spring onions{2}.\n",
     );
+    let rows: Vec<_> = listed_ingredients(&recipe)
+        .into_iter()
+        .map(|row| (row.amount(), row.name, row.note, row.optional))
+        .collect();
     assert_eq!(
-        listed_ingredients(&recipe),
+        rows,
         vec![
-            ListedIngredient {
-                amount: "1 tsp".to_owned(),
-                name: "salt".to_owned(),
-                note: Some("fine sea salt".to_owned()),
-                optional: false,
-            },
-            ListedIngredient {
-                amount: "1 tsp".to_owned(),
-                name: "sesame oil".to_owned(),
-                note: None,
-                optional: true,
-            },
-            ListedIngredient {
-                amount: "2".to_owned(),
-                name: "spring onions".to_owned(),
-                note: None,
-                optional: false,
-            },
+            (
+                "1 tsp".to_owned(),
+                "salt".to_owned(),
+                Some("fine sea salt".to_owned()),
+                false,
+            ),
+            (
+                "1 tsp".to_owned(),
+                "sesame oil".to_owned(),
+                None,
+                true,
+            ),
+            ("2".to_owned(), "spring onions".to_owned(), None, false),
         ]
     );
 }
@@ -285,5 +284,107 @@ fn method_sections_and_notes_come_from_the_parsed_structure() {
     assert_eq!(
         note_texts(&recipe),
         vec!["A note with @?sesame oil{1%tsp}."]
+    );
+}
+
+#[test]
+fn step_fragments_detect_explicit_fan_range_and_gas_mark_temps() {
+    let recipe = parse(
+        "Preheat oven to 200°C (180°C fan, gas mark 4) or 180–200°C and bake @bread{1} for ~bake{20%minutes}.",
+    );
+    let step = method_sections(&recipe)[0].steps[0];
+    let fragments = step_fragments(&recipe, step);
+    assert_eq!(
+        fragments,
+        vec![
+            StepFragment::Text("Preheat oven to ".to_owned()),
+            StepFragment::Temp(DetectedTemp {
+                raw: "200°C".to_owned(),
+                unit: TempUnit::Celsius,
+                value: 200,
+                range_end: None,
+                fan: false,
+            }),
+            StepFragment::Text(" (".to_owned()),
+            StepFragment::Temp(DetectedTemp {
+                raw: "180°C fan".to_owned(),
+                unit: TempUnit::Celsius,
+                value: 180,
+                range_end: None,
+                fan: true,
+            }),
+            StepFragment::Text(", ".to_owned()),
+            StepFragment::Temp(DetectedTemp {
+                raw: "gas mark 4".to_owned(),
+                unit: TempUnit::GasMark,
+                value: 4,
+                range_end: None,
+                fan: false,
+            }),
+            StepFragment::Text(") or ".to_owned()),
+            StepFragment::Temp(DetectedTemp {
+                raw: "180–200°C".to_owned(),
+                unit: TempUnit::Celsius,
+                value: 180,
+                range_end: Some(200),
+                fan: false,
+            }),
+            StepFragment::Text(" and bake ".to_owned()),
+            StepFragment::Ingredient("bread".to_owned()),
+            StepFragment::Text(" for ".to_owned()),
+            StepFragment::Timer(0),
+            StepFragment::Text(".".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn step_fragments_ignore_bare_numbers_and_non_temp_units() {
+    let recipe = parse("Bake at 200 for 20 minutes with 100 cups and 50 calories.");
+    let step = method_sections(&recipe)[0].steps[0];
+    assert_eq!(
+        step_fragments(&recipe, step),
+        vec![StepFragment::Text(
+            "Bake at 200 for 20 minutes with 100 cups and 50 calories.".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn step_fragments_detect_fahrenheit_and_dual_unit_ranges() {
+    let recipe = parse("Roast at 392°F or 180°C-200°C, or 350 to 375°F.");
+    let step = method_sections(&recipe)[0].steps[0];
+    let temps: Vec<_> = step_fragments(&recipe, step)
+        .into_iter()
+        .filter_map(|fragment| match fragment {
+            StepFragment::Temp(temp) => Some(temp),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        temps,
+        vec![
+            DetectedTemp {
+                raw: "392°F".to_owned(),
+                unit: TempUnit::Fahrenheit,
+                value: 392,
+                range_end: None,
+                fan: false,
+            },
+            DetectedTemp {
+                raw: "180°C-200°C".to_owned(),
+                unit: TempUnit::Celsius,
+                value: 180,
+                range_end: Some(200),
+                fan: false,
+            },
+            DetectedTemp {
+                raw: "350 to 375°F".to_owned(),
+                unit: TempUnit::Fahrenheit,
+                value: 350,
+                range_end: Some(375),
+                fan: false,
+            },
+        ]
     );
 }

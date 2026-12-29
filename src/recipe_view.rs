@@ -70,16 +70,26 @@ pub fn recipe_summary(recipe: &RecipeFile) -> RecipeSummary {
 }
 
 /// One row of the ingredients list.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ListedIngredient {
-    /// Formatted quantity (amount + unit), empty when none was authored.
-    pub amount: String,
+    /// Structured quantity (amount + unit), `None` when none was authored.
+    pub quantity: Option<Quantity>,
     /// Display name of the ingredient (alias resolved, marker stripped).
     pub name: String,
     /// Authored note in parentheses, if any (e.g. `prepared` in `@egg{}(prepared)`).
     pub note: Option<String>,
     /// Whether the ingredient was marked optional (`?` modifier).
     pub optional: bool,
+}
+
+impl ListedIngredient {
+    /// Formatted quantity (amount + unit), empty when none was authored.
+    pub fn amount(&self) -> String {
+        self.quantity
+            .as_ref()
+            .map(ToString::to_string)
+            .unwrap_or_default()
+    }
 }
 
 /// Ingredients shown in the ingredients list, in authored order.
@@ -89,11 +99,7 @@ pub fn listed_ingredients(recipe: &Recipe) -> Vec<ListedIngredient> {
         .iter()
         .filter(|ingredient| ingredient.modifiers().should_be_listed())
         .map(|ingredient| ListedIngredient {
-            amount: ingredient
-                .quantity
-                .as_ref()
-                .map(ToString::to_string)
-                .unwrap_or_default(),
+            quantity: ingredient.quantity.clone(),
             name: ingredient.display_name().into_owned(),
             note: ingredient.note.clone(),
             optional: ingredient.modifiers().is_optional(),
@@ -123,6 +129,317 @@ pub fn step_item_text(recipe: &Recipe, item: &Item) -> String {
             .unwrap_or_default(),
         Item::Timer { .. } => String::new(),
     }
+}
+
+/// Temperature unit detected in step prose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TempUnit {
+    Celsius,
+    Fahrenheit,
+    GasMark,
+}
+
+/// A temperature expression detected inside step prose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DetectedTemp {
+    /// Original matched substring (e.g. `"200°C"`, `"180–200°C fan"`, `"gas mark 4"`).
+    pub raw: String,
+    /// Unit of the temperature.
+    pub unit: TempUnit,
+    /// Primary (or range-start) value.
+    pub value: u32,
+    /// Range-end value, when a range was authored (e.g. `180–200°C`).
+    pub range_end: Option<u32>,
+    /// Whether `fan` was specified (e.g. `"180°C fan"`).
+    pub fan: bool,
+}
+
+/// One fragment of a rendered method step after post-processing
+/// `cooklang::Item`s (splitting temperatures out of `Item::Text`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum StepFragment {
+    /// Plain prose between structured items and detected temperatures.
+    Text(String),
+    /// Display name of a referenced ingredient.
+    Ingredient(String),
+    /// Display name of a referenced cookware item.
+    Cookware(String),
+    /// Structured inline quantity (amount + unit).
+    InlineQuantity(Quantity),
+    /// Index into `recipe.timers` (rendered as an interactive timer pill).
+    Timer(usize),
+    /// Temperature detected in step prose (rendered as a pill).
+    Temp(DetectedTemp),
+}
+
+/// Convert a parsed [`Step`] into display fragments, splitting temperature
+/// expressions out of text items so the UI can render them as pills.
+pub fn step_fragments(recipe: &Recipe, step: &Step) -> Vec<StepFragment> {
+    let mut fragments = Vec::new();
+    for item in &step.items {
+        match item {
+            Item::Text { value } => split_step_text_temps(value, &mut fragments),
+            Item::Ingredient { index } => {
+                if let Some(ingredient) = recipe.ingredients.get(*index) {
+                    fragments.push(StepFragment::Ingredient(
+                        ingredient.display_name().into_owned(),
+                    ));
+                }
+            }
+            Item::Cookware { index } => {
+                if let Some(cookware) = recipe.cookware.get(*index) {
+                    fragments.push(StepFragment::Cookware(cookware.display_name().to_owned()));
+                }
+            }
+            Item::InlineQuantity { index } => {
+                if let Some(quantity) = recipe.inline_quantities.get(*index) {
+                    fragments.push(StepFragment::InlineQuantity(quantity.clone()));
+                }
+            }
+            Item::Timer { index } => fragments.push(StepFragment::Timer(*index)),
+        }
+    }
+    fragments
+}
+
+/// Split `text` into alternating [`StepFragment::Text`] and
+/// [`StepFragment::Temp`] fragments.
+fn split_step_text_temps(text: &str, out: &mut Vec<StepFragment>) {
+    let mut cursor = 0;
+    let mut plain_start = 0;
+    while cursor < text.len() {
+        let slice = &text[cursor..];
+        let at_word_start = cursor == 0
+            || !text[..cursor]
+                .chars()
+                .next_back()
+                .is_some_and(|ch| ch.is_alphanumeric());
+        if at_word_start && let Some((len, temp)) = match_temp_at(slice) {
+            if cursor > plain_start {
+                out.push(StepFragment::Text(text[plain_start..cursor].to_owned()));
+            }
+            out.push(StepFragment::Temp(temp));
+            cursor += len;
+            plain_start = cursor;
+            continue;
+        }
+        let ch = slice.chars().next().expect("non-empty slice");
+        cursor += ch.len_utf8();
+    }
+    if plain_start < text.len() {
+        out.push(StepFragment::Text(text[plain_start..].to_owned()));
+    }
+}
+
+/// Try to match a temperature expression starting at byte 0 of `input`.
+fn match_temp_at(input: &str) -> Option<(usize, DetectedTemp)> {
+    match_gas_mark_at(input).or_else(|| match_degree_temp_at(input))
+}
+
+/// Match `gas mark <n>` (or `gas mark <n>–<m>`), case-insensitive.
+fn match_gas_mark_at(input: &str) -> Option<(usize, DetectedTemp)> {
+    let lower = input.to_ascii_lowercase();
+    let rest = lower.strip_prefix("gas")?;
+    let ws1 = count_leading_ascii_ws(rest);
+    if ws1 == 0 {
+        return None;
+    }
+    let rest = &rest[ws1..].strip_prefix("mark")?;
+    let ws2 = count_leading_ascii_ws(rest);
+    if ws2 == 0 {
+        return None;
+    }
+    let num_start = "gas".len() + ws1 + "mark".len() + ws2;
+    let (value, n1_len) = parse_leading_u32(&input[num_start..])?;
+    let mut end = num_start + n1_len;
+    let mut range_end = None;
+    if let Some((sep_len, second, n2_len)) = parse_range_second(&input[end..]) {
+        range_end = Some(second);
+        end += sep_len + n2_len;
+    }
+    if input[end..]
+        .chars()
+        .next()
+        .is_some_and(|ch| ch.is_alphanumeric())
+    {
+        return None;
+    }
+    Some((
+        end,
+        DetectedTemp {
+            raw: input[..end].to_owned(),
+            unit: TempUnit::GasMark,
+            value,
+            range_end,
+            fan: false,
+        },
+    ))
+}
+
+/// Match explicit degree temperatures like `200°C`, `392°F`, `180–200°C`,
+/// `180°C–200°C`, `180°C fan`, `200C`, or `350 degrees F`.
+fn match_degree_temp_at(input: &str) -> Option<(usize, DetectedTemp)> {
+    let (value, n1_len) = parse_leading_u32(input)?;
+    let mut pos = n1_len;
+
+    // Optional unit on the first number (supports `180°C–200°C`).
+    let first_unit = parse_temp_unit(&input[pos..]);
+    let mut range_end = None;
+    let mut unit = None;
+
+    if let Some((u1, u1_len)) = first_unit {
+        pos += u1_len;
+        unit = Some(u1);
+        if let Some((sep_len, second, n2_len)) = parse_range_second(&input[pos..]) {
+            let after_second = pos + sep_len + n2_len;
+            if let Some((u2, u2_len)) = parse_temp_unit(&input[after_second..])
+                && u2 == u1
+            {
+                range_end = Some(second);
+                pos = after_second + u2_len;
+            }
+        }
+    } else if let Some((sep_len, second, n2_len)) = parse_range_second(&input[pos..]) {
+        let after_second = pos + sep_len + n2_len;
+        if let Some((u2, u2_len)) = parse_temp_unit(&input[after_second..]) {
+            range_end = Some(second);
+            unit = Some(u2);
+            pos = after_second + u2_len;
+        }
+    }
+
+    let unit = unit?;
+
+    // Optional trailing ` fan` (case-insensitive).
+    let mut fan = false;
+    let ws = count_leading_ascii_ws(&input[pos..]);
+    if ws > 0 {
+        let after_ws = &input[pos + ws..];
+        if after_ws.len() >= 3
+            && after_ws[..3].eq_ignore_ascii_case("fan")
+            && !after_ws[3..]
+                .chars()
+                .next()
+                .is_some_and(|ch| ch.is_alphanumeric())
+        {
+            fan = true;
+            pos += ws + 3;
+        }
+    }
+
+    Some((
+        pos,
+        DetectedTemp {
+            raw: input[..pos].to_owned(),
+            unit,
+            value,
+            range_end,
+            fan,
+        },
+    ))
+}
+
+/// Parse a leading temperature unit suffix (`°C`, `°F`, `deg C`, `degrees F`, `C`, `F`).
+fn parse_temp_unit(input: &str) -> Option<(TempUnit, usize)> {
+    let mut pos = count_leading_ascii_ws(input);
+    let rest = &input[pos..];
+
+    let had_degree_word = if let Some(after) = rest.strip_prefix('°').or_else(|| rest.strip_prefix('º')) {
+        pos += rest.len() - after.len();
+        true
+    } else {
+        let lower = rest.to_ascii_lowercase();
+        if lower.starts_with("degrees") {
+            pos += "degrees".len();
+            true
+        } else if lower.starts_with("deg.") {
+            pos += "deg.".len();
+            true
+        } else if lower.starts_with("deg")
+            && !lower[3..]
+                .chars()
+                .next()
+                .is_some_and(|ch| ch.is_ascii_alphabetic())
+        {
+            pos += "deg".len();
+            true
+        } else {
+            false
+        }
+    };
+
+    if had_degree_word {
+        pos += count_leading_ascii_ws(&input[pos..]);
+    }
+
+    let rest = &input[pos..];
+    let first = rest.chars().next()?;
+    let unit = if had_degree_word {
+        match first {
+            'C' | 'c' => TempUnit::Celsius,
+            'F' | 'f' => TempUnit::Fahrenheit,
+            _ => return None,
+        }
+    } else {
+        // Without a degree marker, require uppercase C/F to avoid matching words like "cups".
+        match first {
+            'C' => TempUnit::Celsius,
+            'F' => TempUnit::Fahrenheit,
+            _ => return None,
+        }
+    };
+    let end = pos + first.len_utf8();
+    if input[end..]
+        .chars()
+        .next()
+        .is_some_and(|ch| ch.is_ascii_alphabetic())
+    {
+        return None;
+    }
+    Some((unit, end))
+}
+
+/// Parse a range separator (`-`, `–`, `—`, or `to`) followed by a `u32`.
+fn parse_range_second(input: &str) -> Option<(usize, u32, usize)> {
+    let ws1 = count_leading_ascii_ws(input);
+    let rest = &input[ws1..];
+    let sep_len = if let Some(ch) = rest.chars().next()
+        && matches!(ch, '-' | '–' | '—')
+    {
+        ch.len_utf8()
+    } else if ws1 > 0 && rest.len() >= 2 && rest[..2].eq_ignore_ascii_case("to") {
+        let after_to = &rest[2..];
+        if count_leading_ascii_ws(after_to) == 0 {
+            return None;
+        }
+        2
+    } else {
+        return None;
+    };
+    let after_sep = ws1 + sep_len;
+    let ws2 = count_leading_ascii_ws(&input[after_sep..]);
+    let num_start = after_sep + ws2;
+    let (value, num_len) = parse_leading_u32(&input[num_start..])?;
+    Some((num_start, value, num_len))
+}
+
+fn parse_leading_u32(input: &str) -> Option<(u32, usize)> {
+    let digits_len = input
+        .bytes()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
+    if digits_len == 0 {
+        return None;
+    }
+    let value = input[..digits_len].parse::<u32>().ok()?;
+    Some((value, digits_len))
+}
+
+fn count_leading_ascii_ws(input: &str) -> usize {
+    input
+        .bytes()
+        .take_while(|byte| matches!(byte, b' ' | b'\t'))
+        .count()
 }
 
 /// One named (or unnamed) section of the method, with its steps.
