@@ -252,6 +252,23 @@ button:disabled { cursor: default; opacity: .58; }
 .inline-timer-paused { border-color: #e5d4a8; color: #765f2e; background: #fbf3df; font-variant-numeric: tabular-nums; }
 .inline-timer-done { border-color: #e7c9aa; color: #8b4e2b; background: #fff0df; }
 
+.inline-temp {
+    display: inline-flex;
+    min-height: 1.55rem;
+    align-items: center;
+    margin: 0 .1rem;
+    padding: .08rem .48rem;
+    border: 1px solid #ead8c5;
+    border-radius: 99px;
+    color: #8c4d26;
+    background: #fbf1e6;
+    font-size: .8rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.25;
+    vertical-align: .04rem;
+}
+
 .notice-done { align-items: center; color: #754c2b; background: #fff3e4; }
 .notice-done > div { flex: 1; }
 .done-bell { font-size: 1.2rem; }
