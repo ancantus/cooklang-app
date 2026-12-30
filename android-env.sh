@@ -8,7 +8,9 @@ export ANDROID_PLATFORM="android-35"
 export ANDROID_BUILD_TOOLS="35.0.0"
 export ANDROID_NDK_VERSION="25.2.9519653"
 export ANDROID_CMAKE_VERSION="3.22.1"
-export ANDROID_API_LEVEL="21"
+# Keep native compilation and linking at the app's minSdk. Bionic exposes
+# stdin and stderr as libc symbols starting at API 23.
+export ANDROID_API_LEVEL="24"
 export DIOXUS_CLI_VERSION="0.7.10"
 
 # Respect pre-set paths (e.g. from GitHub Actions setup steps).
