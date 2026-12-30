@@ -1,0 +1,4 @@
+interface:
+  display_name: "Android Wireless Deploy"
+  short_description: "Build and install Android apps over wireless ADB"
+  default_prompt: "Use $android-wireless-deploy to deploy the latest debug build to my phone."
