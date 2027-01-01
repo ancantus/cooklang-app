@@ -48,14 +48,17 @@ const GRAMS_PER_LB: f64 = 453.592;
 
 /// Check if a unit is mass-based.
 fn is_mass_unit(unit: &str) -> bool {
-    matches!(unit.to_lowercase().as_str(), "g" | "kg" | "oz" | "lb")
+    matches!(
+        unit.to_lowercase().as_str(),
+        "g" | "kg" | "oz" | "ounce" | "ounces" | "lb" | "lbs" | "pound" | "pounds"
+    )
 }
 
 /// Check if a unit is volume-based.
 fn is_volume_unit(unit: &str) -> bool {
     matches!(
         unit.to_lowercase().as_str(),
-        "cup" | "tbsp" | "tsp" | "ml" | "l"
+        "cup" | "cups" | "tbsp" | "tbsps" | "tsp" | "tsps" | "ml" | "l"
     )
 }
 
@@ -64,8 +67,8 @@ fn mass_to_grams(value: f64, unit: &str) -> f64 {
     match unit.to_lowercase().as_str() {
         "g" => value,
         "kg" => value * 1000.0,
-        "oz" => value * GRAMS_PER_OZ,
-        "lb" => value * GRAMS_PER_LB,
+        "oz" | "ounce" | "ounces" => value * GRAMS_PER_OZ,
+        "lb" | "lbs" | "pound" | "pounds" => value * GRAMS_PER_LB,
         _ => value,
     }
 }
@@ -247,9 +250,9 @@ fn volume_to_grams(value: f64, unit: &str, ingredient_name: &str) -> (f64, bool)
     let ml = match unit {
         "ml" => value,
         "l" => value * 1000.0,
-        "cup" => value * ML_PER_CUP,
-        "tbsp" => value * ML_PER_TBSP,
-        "tsp" => value * ML_PER_TSP,
+        "cup" | "cups" => value * ML_PER_CUP,
+        "tbsp" | "tbsps" => value * ML_PER_TBSP,
+        "tsp" | "tsps" => value * ML_PER_TSP,
         _ => value,
     };
 

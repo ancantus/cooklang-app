@@ -104,6 +104,35 @@ fn test_display_quantity_mass_to_volume_oz_to_cup() {
 }
 
 #[test]
+fn test_display_quantity_plural_units_convert() {
+    // Recipes commonly author plural units ("cups", "lbs"). Both
+    // dimensions must recognize them as convertible.
+    let cups = Quantity::new(
+        Value::Number(Number::Regular(2.0)),
+        Some("cups".to_string()),
+    );
+    let result = crate::units::display_quantity_for_mode(
+        &cups,
+        "all-purpose flour",
+        QuantityDisplayMode::Weight,
+    );
+    assert_eq!(result.text, "240 g");
+    assert!(result.converted);
+
+    let lbs = Quantity::new(
+        Value::Number(Number::Regular(2.0)),
+        Some("lbs".to_string()),
+    );
+    let result = crate::units::display_quantity_for_mode(
+        &lbs,
+        "all-purpose flour",
+        QuantityDisplayMode::Weight,
+    );
+    assert_eq!(result.text, "910 g");
+    assert!(result.converted);
+}
+
+#[test]
 fn test_display_quantity_no_conversion_same_system() {
     // Test that mass ALWAYS converts to volume when density exists
     let value = Value::Number(Number::Regular(500.0));
