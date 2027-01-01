@@ -19,7 +19,10 @@ Deploy a debug build to a physical Android device over wireless ADB. Do not use 
 
 - Check `adb devices -l` first and reuse an existing wireless connection.
 - If platform tools are missing from `PATH`, check the project's environment setup and SDK location before asking the user to install anything.
-- If no wireless device is connected, guide the user to enable Developer options and Wireless debugging. Pair with the current pairing address, pairing port, and code. Then connect with the separate current debugging address and connection port. Pairing and connection ports can differ and change.
+- **Assume wireless pairing is already set up**. Only guide pairing if:
+  - A wired ADB connection is enabled (check `adb devices`), or
+  - The user explicitly reports pairing has expired.
+- Wireless pairing can expire automatically. If wired ADB works but wireless doesn't pair, ask the user to re-enable Wireless debugging and provide the new pairing address, port, and code.
 - Use `adb pair HOST:PAIRING_PORT CODE`, then `adb connect HOST:DEBUG_PORT`. Do not treat a Tailscale port or the pairing port as the debugging port.
 - Do not try USB as a fallback. If wireless pairing or connection fails, report the exact failure and give the minimum steps to reconnect.
 - Select the intended device explicitly when multiple devices are listed. Do not install to an emulator when the request is for a physical phone.
@@ -36,3 +39,16 @@ Deploy a debug build to a physical Android device over wireless ADB. Do not use 
 ## Cooklang build detail
 
 `android-env.sh` sets `ANDROID_API_LEVEL=24`, which matches the generated Android app's `minSdk`. Keep the API used by the Rust linker and native C compiler aligned. API 21 caused AWS-LC to reference `stdin` and `stderr` symbols that its API 21 link did not provide. The deployment script sources this file before invoking Dioxus.
+
+## Multi-ABI Android builds
+
+Use the `--target` flag (not `--client-target`) to specify the native Rustc target triple for Android:
+
+```bash
+source ./android-env.sh
+dx bundle --android --package-types apk --target aarch64-linux-android
+```
+
+The `--target aarch64-linux-android` flag produces arm64-v8a native libraries. Without it, the Android bundler defaults to x86_64, which is incompatible with most physical devices. For a multi-ABI APK containing both arm64-v8a and x86_64, run the build twice (once for each target) and combine the `lib/` folders, or configure ABI filters in the generated `build.gradle.kts` if supported by your DX version.
+
+Do not confuse `--target` (Rustc platform triple for native libraries) with `--client-target` (which does not affect Android bundler targets).

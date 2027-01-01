@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use super::*;
+use crate::QuantityDisplayMode;
 
 /// Parse a snippet the same way recipe files are parsed.
 fn parse(source: &str) -> Recipe {
@@ -52,23 +53,115 @@ fn listed_ingredients_keep_amount_name_note_and_optional() {
         "Season with @salt{1%tsp}(fine sea salt), \
          @?sesame oil{1%tsp} and @spring onions{2}.\n",
     );
-    let rows: Vec<_> = listed_ingredients(&recipe)
+    let rows: Vec<_> = listed_ingredients(&recipe, QuantityDisplayMode::Auto)
         .into_iter()
-        .map(|row| (row.amount(), row.name, row.note, row.optional))
+        .map(|row| {
+            (
+                row.amount().to_owned(),
+                row.converted,
+                row.approximate,
+                row.name,
+                row.note,
+                row.optional,
+            )
+        })
         .collect();
     assert_eq!(
         rows,
         vec![
             (
                 "1 tsp".to_owned(),
+                false,
+                false,
                 "salt".to_owned(),
                 Some("fine sea salt".to_owned()),
-                false,
+                false
             ),
-            ("1 tsp".to_owned(), "sesame oil".to_owned(), None, true,),
-            ("2".to_owned(), "spring onions".to_owned(), None, false),
+            (
+                "1 tsp".to_owned(),
+                false,
+                false,
+                "sesame oil".to_owned(),
+                None,
+                true
+            ),
+            (
+                "2".to_owned(),
+                false,
+                false,
+                "spring onions".to_owned(),
+                None,
+                false
+            ),
         ]
     );
+}
+
+#[test]
+fn volume_and_weight_modes_convert_only_toward_the_selected_dimension() {
+    let recipe = parse("@flour{1%cup}, @flour{120%g}, and @unknown sauce{2%tbsp}.");
+
+    let volume = listed_ingredients(&recipe, QuantityDisplayMode::Volume);
+    assert_eq!(
+        volume
+            .iter()
+            .map(|row| { (row.amount().to_owned(), row.converted, row.approximate,) })
+            .collect::<Vec<_>>(),
+        vec![
+            ("1 cup".to_owned(), false, false),
+            ("1 cup".to_owned(), true, false),
+            ("2 tbsp".to_owned(), false, false),
+        ]
+    );
+
+    let weight = listed_ingredients(&recipe, QuantityDisplayMode::Weight);
+    assert_eq!(
+        weight
+            .iter()
+            .map(|row| { (row.amount().to_owned(), row.converted, row.approximate,) })
+            .collect::<Vec<_>>(),
+        vec![
+            ("120 g".to_owned(), true, false),
+            ("120 g".to_owned(), false, false),
+            ("30 g".to_owned(), true, true),
+        ]
+    );
+
+    let auto = listed_ingredients(&recipe, QuantityDisplayMode::Auto);
+    assert_eq!(
+        auto.iter()
+            .map(|row| { (row.amount().to_owned(), row.converted, row.approximate,) })
+            .collect::<Vec<_>>(),
+        vec![
+            ("1 cup".to_owned(), false, false),
+            ("120 g".to_owned(), false, false),
+            ("2 tbsp".to_owned(), false, false),
+        ]
+    );
+}
+
+#[test]
+fn selected_modes_convert_range_endpoints() {
+    let recipe = parse("@flour{100-200%g} and @flour{1-2%cup}.");
+    let volume = listed_ingredients(&recipe, QuantityDisplayMode::Volume);
+    assert_eq!(volume[0].amount(), "0.75 cup - 1.75 cup");
+
+    let weight = listed_ingredients(&recipe, QuantityDisplayMode::Weight);
+    assert_eq!(weight[1].amount(), "120 g - 240 g");
+    assert!(!weight[1].approximate);
+}
+
+#[test]
+fn weight_mode_marks_only_fallback_density_as_approximate() {
+    let recipe = parse("@water{1%kg}, @water{1%oz}, and @mystery ingredient{1%cup}.");
+    let weight = listed_ingredients(&recipe, QuantityDisplayMode::Weight);
+    assert_eq!(weight[0].amount(), "1000 g");
+    assert!(weight[0].converted);
+    assert!(!weight[0].approximate);
+    assert_eq!(weight[1].amount(), "30 g");
+    assert!(!weight[1].approximate);
+    assert_eq!(weight[2].amount(), "240 g");
+    assert!(weight[2].approximate);
 }
 
 #[test]

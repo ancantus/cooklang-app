@@ -110,6 +110,7 @@ button:focus-visible, input:focus-visible {
 .connect-form input { min-height: 3.05rem; padding: .75rem .85rem; }
 .connect-form input::placeholder, .search-box input::placeholder { color: #a1aaa3; }
 .helper-copy { margin: .2rem 0 0; color: #89928c; font-size: .73rem; line-height: 1.45; }
+.app-footer { margin-top: 2rem; color: #a1aaa3; font-size: .7rem; text-align: center; }
 
 .primary-button, .secondary-button, .quiet-button {
     display: inline-flex;
@@ -129,6 +130,23 @@ button:focus-visible, input:focus-visible {
 .secondary-button:hover { background: #dce9de; }
 .quiet-button { min-height: 2.4rem; padding: 0 .7rem; color: #68756d; background: transparent; }
 .quiet-button:hover { color: var(--green-dark); background: #eff3ed; }
+/* Quantity display mode: three-way segmented switch (Auto / Volume / Weight).
+   The active segment is filled so the current state is unmistakable. */
+.quantity-mode-switch { display: inline-flex; overflow: hidden; border: 1px solid #c6d8c4; border-radius: .55rem; }
+.mode-segment {
+    min-height: 2rem;
+    padding: 0 .65rem;
+    font-size: .75rem;
+    font-weight: 500;
+    color: #31493a;
+    background: #eef4ec;
+    border: 0;
+    border-radius: 0;
+}
+.mode-segment + .mode-segment { border-left: 1px solid #c6d8c4; }
+.mode-segment:hover { background: #dce9de; }
+.mode-segment.active { color: #fff; background: var(--green); }
+.mode-segment.active:hover { background: var(--green-dark); }
 button:disabled { cursor: default; opacity: .58; }
 
 .collection-heading {
@@ -211,9 +229,13 @@ button:disabled { cursor: default; opacity: .58; }
 .metadata-strip .metadata-total { border-color: #d7e6d8; color: var(--green-dark); background: #eaf2e9; font-weight: 700; }
 .detail-section { padding: 1.15rem 1.2rem; border-top: 1px solid var(--line); }
 .detail-section h3 { margin: 0 0 .8rem; color: #31493a; font-family: Georgia, serif; font-size: 1.4rem; font-weight: 600; }
+.ingredients-header { display: flex; align-items: center; justify-content: space-between; gap: .8rem; margin-bottom: .8rem; }
+.ingredients-header h3 { margin: 0; }
 .ingredient-list { display: grid; gap: .68rem; margin: 0; padding: 0; list-style: none; }
 .ingredient-list li { display: flex; align-items: baseline; gap: .35rem; color: #394a40; font-size: .87rem; line-height: 1.4; }
 .ingredient-amount { min-width: 3rem; color: #6d7a70; font-variant-numeric: tabular-nums; text-align: right; }
+.ingredient-equivalent { color: #8a968e; font-style: italic; }
+.ingredient-estimate-marker { font-style: normal; }
 .ingredient-name { font-weight: 600; }
 .ingredient-note { color: #7c877f; font-size: .77rem; }
 .optional-label { margin-left: auto; color: #8d7a54; font-size: .65rem; }
