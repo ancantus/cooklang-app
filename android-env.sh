@@ -44,3 +44,11 @@ install_android_sdk() {
 install_dioxus_cli() {
     cargo install dioxus-cli --version "$DIOXUS_CLI_VERSION" --locked
 }
+# Local GitHub OAuth App Client ID (one line; never commit the file).
+_cooklang_env_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+_cooklang_client_id_file="$_cooklang_env_dir/.github-oauth-client-id"
+if [[ -z "${GITHUB_OAUTH_CLIENT_ID:-}" && -f "$_cooklang_client_id_file" ]]; then
+  IFS= read -r GITHUB_OAUTH_CLIENT_ID < "$_cooklang_client_id_file" || true
+  export GITHUB_OAUTH_CLIENT_ID
+fi
+unset _cooklang_env_dir _cooklang_client_id_file

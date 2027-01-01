@@ -4,6 +4,10 @@
 //! without the GUI/webview dependency tree (`cargo test --no-default-features`).
 
 pub mod recipe_view;
+
+#[cfg(feature = "app")]
+pub mod auth;
+
 pub mod repository;
 pub mod timers;
 pub mod units;
