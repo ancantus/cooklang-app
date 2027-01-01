@@ -516,20 +516,12 @@ fn listed_ingredients_format_mixed_decimal_and_fraction_amounts() {
     let recipe = parse(
         "@a{1 1/2%lbs} @b{1.5%cup} @c{1/2} @d{2.25%kg} @e{10%minutes} @f{0.5} @g{100%g}\n",
     );
-    let amounts: Vec<_> = listed_ingredients(&recipe)
+    let amounts: Vec<_> = listed_ingredients(&recipe, QuantityDisplayMode::Auto)
         .into_iter()
-        .map(|row| row.amount())
+        .map(|row| row.amount().to_owned())
         .collect();
     assert_eq!(
-        amounts,
-        vec![
-            "1 1/2 lbs",
-            "1.5 cup",
-            "1/2",
-            "2.25 kg",
-            "10 minutes",
-            "0.5",
-            "100 g"
-        ]
+        amounts.iter().map(String::as_str).collect::<Vec<_>>(),
+        vec!["1.5 lbs", "1.5 cup", "0.5", "2.25 kg", "10 minutes", "0.5", "100 g"]
     );
 }
