@@ -119,10 +119,7 @@ fn test_display_quantity_plural_units_convert() {
     assert_eq!(result.text, "240 g");
     assert!(result.converted);
 
-    let lbs = Quantity::new(
-        Value::Number(Number::Regular(2.0)),
-        Some("lbs".to_string()),
-    );
+    let lbs = Quantity::new(Value::Number(Number::Regular(2.0)), Some("lbs".to_string()));
     let result = crate::units::display_quantity_for_mode(
         &lbs,
         "all-purpose flour",

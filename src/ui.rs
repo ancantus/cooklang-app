@@ -402,13 +402,15 @@ fn smoke_property(name: &str) -> Option<String> {
     let name = CString::new(name).ok()?;
     // Android system property values are capped at 91 bytes.
     let mut buffer = [0u8; 92];
-    let length = unsafe {
-        __system_property_get(name.as_ptr(), buffer.as_mut_ptr().cast::<c_char>())
-    } as usize;
+    let length =
+        unsafe { __system_property_get(name.as_ptr(), buffer.as_mut_ptr().cast::<c_char>()) }
+            as usize;
     if length == 0 {
         return None;
     }
-    let value = String::from_utf8_lossy(&buffer[..length.min(buffer.len())]).trim().to_owned();
+    let value = String::from_utf8_lossy(&buffer[..length.min(buffer.len())])
+        .trim()
+        .to_owned();
     (!value.is_empty()).then_some(value)
 }
 
@@ -439,9 +441,7 @@ fn apply_smoke_properties(mut state: Signal<BrowserState>) {
         };
 
         if !has_collection {
-            if !connect_started
-                && let Some(repo) = smoke_property("debug.cooklang.smoke_repo")
-            {
+            if !connect_started && let Some(repo) = smoke_property("debug.cooklang.smoke_repo") {
                 state.with_mut(|state| {
                     state.smoke_connect_started = true;
                     state.repository_input = repo;
@@ -451,9 +451,7 @@ fn apply_smoke_properties(mut state: Signal<BrowserState>) {
             return;
         }
 
-        if !search_applied
-            && let Some(search) = smoke_property("debug.cooklang.smoke_search")
-        {
+        if !search_applied && let Some(search) = smoke_property("debug.cooklang.smoke_search") {
             state.with_mut(|state| {
                 state.smoke_search_applied = true;
                 state.search = search;
@@ -461,9 +459,7 @@ fn apply_smoke_properties(mut state: Signal<BrowserState>) {
             return;
         }
 
-        if !open_applied
-            && let Some(open) = smoke_property("debug.cooklang.smoke_open")
-        {
+        if !open_applied && let Some(open) = smoke_property("debug.cooklang.smoke_open") {
             let target = {
                 let state = state.read();
                 state
@@ -471,8 +467,7 @@ fn apply_smoke_properties(mut state: Signal<BrowserState>) {
                     .as_ref()
                     .and_then(|collection| {
                         collection.recipes.iter().find(|recipe| {
-                            recipe.path.display().to_string() == open
-                                || recipe.title == open
+                            recipe.path.display().to_string() == open || recipe.title == open
                         })
                     })
                     .map(|recipe| recipe.path.clone())
