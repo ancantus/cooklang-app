@@ -12,6 +12,13 @@ default = ["app"]
 # tree (its Linux host build needs system glib/gtk development headers).
 # `tokio` (time only) powers the timer ticker inside the Dioxus runtime.
 app = ["dep:dioxus", "dep:tokio", "dep:reqwest", "dep:webpki-root-certs"]
+# Local smoke tests only (see .agents/skills/android-local-smoke/SKILL.md).
+# Build smoke APKs with `dx bundle --android --features smoke`. The
+# feature enables the debug property hook in src/ui.rs. It is never part
+# of a release build, and the hook reads nothing when the properties
+# are unset. `cfg(debug_assertions)` is not usable for this: the
+# Dioxus Android profile compiles with debug assertions off.
+smoke = []
 
 [lib]
 name = "cooklang_client"

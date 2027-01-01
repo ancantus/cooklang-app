@@ -123,6 +123,17 @@ cargo test --no-default-features
 
 Plain `cargo test`/`cargo check` (default features) additionally compiles the Dioxus desktop app for the host and fails on missing glib/gtk/webkit system headers — expected for this Android-only project, not a defect; use the command above instead. Verification is the unit tests plus the manual smoke tests above.
 
+## Emulator smoke test for agents
+
+Agents verify user-visible changes on the emulator before handoff, using the checklist in `.agents/skills/android-local-smoke/SKILL.md`. The test connects the app to `https://github.com/ancantus/cooklang-recipes` through a debug-only smoke property, walks the recipe list and detail screens, and saves screenshots under `smoke-results/` for the agent to judge. In T3 Code the agent drives the emulator with the device tools in that skill. The standalone fallback runner is:
+
+```sh
+scripts/smoke_test.sh
+scripts/smoke_test.sh --search guacamole
+```
+
+Every new feature adds a row to the smoke checklist in the same change.
+
 ## Project structure
 
 - `src/main.rs` — Dioxus entry point and initial screen
