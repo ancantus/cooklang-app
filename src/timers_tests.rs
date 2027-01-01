@@ -23,6 +23,43 @@ fn parses_authored_time_units() {
 }
 
 #[test]
+fn parses_additional_time_unit_spellings() {
+    // Plural, abbreviated, and differently-cased time units convert
+    // the same way as the canonical spellings.
+    assert_eq!(seconds(number(30.0), Some("MINS")), Some(1800));
+    assert_eq!(seconds(number(2.0), Some("hrs")), Some(7200));
+    assert_eq!(seconds(number(1.0), Some("Hr")), Some(3600));
+    assert_eq!(seconds(number(90.0), Some("Seconds")), Some(90));
+    assert_eq!(seconds(number(3.0), Some("minutes")), Some(180));
+}
+
+#[test]
+fn range_early_chime_uses_the_shorter_bound() {
+    let range = |start: f64, end: f64, unit: &str| {
+        Quantity::new(
+            Value::Range {
+                start: Number::Regular(start),
+                end: Number::Regular(end),
+            },
+            Some(unit.to_owned()),
+        )
+    };
+    // The early chime fires at the lower bound of a genuine range.
+    assert_eq!(
+        timer_range_early_secs(Some(&range(5.0, 8.0, "min"))),
+        Some(300)
+    );
+    // Equal or reversed bounds have no earlier moment to chime at.
+    assert_eq!(timer_range_early_secs(Some(&range(8.0, 8.0, "min"))), None);
+    assert_eq!(timer_range_early_secs(Some(&range(8.0, 5.0, "min"))), None);
+    // Non-time units never convert.
+    assert_eq!(timer_range_early_secs(Some(&range(5.0, 8.0, "g"))), None);
+    // A single value is not a range.
+    let single = Quantity::new(number(10.0), Some("min".to_owned()));
+    assert_eq!(timer_range_early_secs(Some(&single)), None);
+}
+
+#[test]
 fn reads_unitless_numbers_as_minutes() {
     assert_eq!(seconds(number(10.0), None), Some(600));
 }

@@ -55,6 +55,15 @@ struct BrowserState {
     /// capture the generation at start and discard their result if a
     /// newer operation has superseded them.
     refresh_generation: u64,
+    /// Smoke runs (see [`apply_smoke_properties`]): each injected
+    /// property is applied at most once per launch. Absent unless the
+    /// `smoke` feature is enabled, where the properties are never read.
+    #[cfg(feature = "smoke")]
+    smoke_connect_started: bool,
+    #[cfg(feature = "smoke")]
+    smoke_open_applied: bool,
+    #[cfg(feature = "smoke")]
+    smoke_search_applied: bool,
 }
 
 impl BrowserState {
@@ -369,6 +378,110 @@ fn announce_finished_timer(chimes: usize) {
     dioxus::document::eval(&script);
 }
 
+/// Read one debug smoke property (for example
+/// `debug.cooklang.smoke_repo`). `scripts/smoke_test.sh` sets these with
+/// `adb shell setprop` before launching the app on the emulator. The
+/// namespace is also where a future smoke run injects test auth. Only
+/// compiled with the `smoke` feature: normal and release builds never
+/// read the properties, and the script clears them when a run ends.
+#[cfg(all(feature = "smoke", target_os = "android"))]
+fn smoke_property(name: &str) -> Option<String> {
+    use std::ffi::CString;
+    use std::os::raw::c_char;
+
+    unsafe extern "C" {
+        fn __system_property_get(name: *const c_char, value: *mut c_char) -> u32;
+    }
+
+    let name = CString::new(name).ok()?;
+    // Android system property values are capped at 91 bytes.
+    let mut buffer = [0u8; 92];
+    let length = unsafe {
+        __system_property_get(name.as_ptr(), buffer.as_mut_ptr().cast::<c_char>())
+    } as usize;
+    if length == 0 {
+        return None;
+    }
+    let value = String::from_utf8_lossy(&buffer[..length.min(buffer.len())]).trim().to_owned();
+    (!value.is_empty()).then_some(value)
+}
+
+/// Non-Android debug builds (for example a desktop `dx serve`) have no
+/// system properties to read, so smoke injection is a no-op there.
+#[cfg(all(feature = "smoke", not(target_os = "android")))]
+fn smoke_property(_name: &str) -> Option<String> {
+    None
+}
+
+/// Apply the debug smoke properties once per launch: connect the
+/// injected repository when nothing is saved, then set the injected
+/// search text, then open the injected recipe by path or exact title.
+/// The script relaunches the app between stages, so each stage sees a
+/// fresh launch with one property changed. Compiled only with the
+/// `smoke` feature.
+#[cfg(feature = "smoke")]
+fn apply_smoke_properties(mut state: Signal<BrowserState>) {
+    use_effect(move || {
+        let (has_collection, connect_started, search_applied, open_applied) = {
+            let state = state.read();
+            (
+                state.collection.is_some(),
+                state.smoke_connect_started,
+                state.smoke_search_applied,
+                state.smoke_open_applied,
+            )
+        };
+
+        if !has_collection {
+            if !connect_started
+                && let Some(repo) = smoke_property("debug.cooklang.smoke_repo")
+            {
+                state.with_mut(|state| {
+                    state.smoke_connect_started = true;
+                    state.repository_input = repo;
+                });
+                connect_collection(state);
+            }
+            return;
+        }
+
+        if !search_applied
+            && let Some(search) = smoke_property("debug.cooklang.smoke_search")
+        {
+            state.with_mut(|state| {
+                state.smoke_search_applied = true;
+                state.search = search;
+            });
+            return;
+        }
+
+        if !open_applied
+            && let Some(open) = smoke_property("debug.cooklang.smoke_open")
+        {
+            let target = {
+                let state = state.read();
+                state
+                    .collection
+                    .as_ref()
+                    .and_then(|collection| {
+                        collection.recipes.iter().find(|recipe| {
+                            recipe.path.display().to_string() == open
+                                || recipe.title == open
+                        })
+                    })
+                    .map(|recipe| recipe.path.clone())
+            };
+            state.with_mut(|state| {
+                state.smoke_open_applied = true;
+                if let Some(path) = target {
+                    state.selected_recipe = Some(path);
+                    state.list_check_started = false;
+                }
+            });
+        }
+    });
+}
+
 /// Root component, launched by `main` via `dioxus::launch`.
 ///
 /// Renders the repository setup form until a collection is connected,
@@ -377,6 +490,8 @@ fn announce_finished_timer(chimes: usize) {
 #[component]
 pub fn App() -> Element {
     let mut state = use_signal(BrowserState::load);
+    #[cfg(feature = "smoke")]
+    apply_smoke_properties(state);
     let snapshot = state.read();
     start_timer_ticker();
     let prompt = TIMER_PROMPT.read().clone();
@@ -469,7 +584,7 @@ fn RepositorySetup(
                     oninput: move |event| on_input.call(event.value()),
                     disabled: loading,
                 }
-                button { class: "primary-button", r#type: "submit", disabled: loading || input.trim().is_empty(),
+                button { id: "connect-repository-button", class: "primary-button", r#type: "submit", disabled: loading || input.trim().is_empty(),
                     if loading { "Connecting…" } else { "Connect repository" }
                 }
                 p { class: "helper-copy", "Your checkout stays on this device. Public repositories are supported in this prototype." }
@@ -551,6 +666,7 @@ fn CollectionBrowser(
             div { class: "search-box",
                 span { class: "search-icon", "⌕" }
                 input {
+                    id: "recipe-search-input",
                     r#type: "search",
                     placeholder: "Search recipes or tags",
                     value: search,

@@ -476,3 +476,60 @@ fn step_fragments_detect_fahrenheit_and_dual_unit_ranges() {
         ]
     );
 }
+
+#[test]
+fn summary_converts_authored_time_units_to_minutes() {
+    // Authored units resolve to minutes; with no `time` key the total
+    // composes prep and cook.
+    let recipe = parse(">> prep time: 1 hour\n>> cook time: 90 minutes\n\n@salt{1}\n");
+    let summary = RecipeSummary::from_recipe(&recipe);
+    assert_eq!(summary.prep_time, Some(60));
+    assert_eq!(summary.cook_time, Some(90));
+    assert_eq!(summary.total_time, Some(150));
+
+    // An authored total stands alone, as in `time: 8 hours` recipes
+    // from the test collection.
+    let recipe = parse(">> time: 8 hours\n\n@salt{1}\n");
+    let summary = RecipeSummary::from_recipe(&recipe);
+    assert_eq!(summary.prep_time, None);
+    assert_eq!(summary.cook_time, None);
+    assert_eq!(summary.total_time, Some(480));
+}
+
+#[test]
+fn summary_converts_compound_and_subminute_times() {
+    // Compound authored times sum their parts.
+    let recipe = parse(">> time: 1 hour 30 minutes\n\n@salt{1}\n");
+    assert_eq!(RecipeSummary::from_recipe(&recipe).total_time, Some(90));
+
+    // Sub-minute values round to whole minutes; fractional hours
+    // convert exactly.
+    let recipe = parse(">> prep time: 90 seconds\n>> cook time: 1.5 hours\n\n@salt{1}\n");
+    let summary = RecipeSummary::from_recipe(&recipe);
+    assert_eq!(summary.prep_time, Some(2));
+    assert_eq!(summary.cook_time, Some(90));
+    assert_eq!(summary.total_time, Some(92));
+}
+
+#[test]
+fn listed_ingredients_format_mixed_decimal_and_fraction_amounts() {
+    let recipe = parse(
+        "@a{1 1/2%lbs} @b{1.5%cup} @c{1/2} @d{2.25%kg} @e{10%minutes} @f{0.5} @g{100%g}\n",
+    );
+    let amounts: Vec<_> = listed_ingredients(&recipe)
+        .into_iter()
+        .map(|row| row.amount())
+        .collect();
+    assert_eq!(
+        amounts,
+        vec![
+            "1 1/2 lbs",
+            "1.5 cup",
+            "1/2",
+            "2.25 kg",
+            "10 minutes",
+            "0.5",
+            "100 g"
+        ]
+    );
+}
