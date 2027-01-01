@@ -16,6 +16,7 @@ app = ["dep:dioxus", "dep:tokio", "dep:reqwest", "dep:webpki-root-certs"]
 [lib]
 name = "cooklang_client"
 path = "src/lib.rs"
+build = "build.rs"
 
 # `docsrs` is set via RUSTDOCFLAGS only for the CI documentation build (see
 # .github/workflows/ci.yml) so the `#[cfg(any(test, docsrs))]` test submodules
@@ -29,7 +30,7 @@ path = "src/main.rs"
 required-features = ["app"]
 
 [dependencies]
-cooklang = { version = "0.19", default-features = false, features = ["aisle"] }
+cooklang = { version = "0.19", default-features = false, features = ["aisle", "bundled_units"] }
 dioxus = { version = "0.7", features = ["mobile"], optional = true }
 futures-channel = "0.3"
 gix = { version = "0.90", default-features = false, features = ["blocking-http-transport-reqwest-rust-tls", "worktree-mutation", "sha1"] }

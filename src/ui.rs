@@ -13,6 +13,7 @@ use std::time::Duration;
 use cooklang::Recipe;
 use dioxus::prelude::*;
 
+use cooklang_client::QuantityDisplayMode;
 use cooklang_client::recipe_view::{
     NoteSegment, RecipeSummary, StepFragment, listed_ingredients, method_sections, note_segments,
     note_texts, recipe_summary, step_fragments,
@@ -20,7 +21,6 @@ use cooklang_client::recipe_view::{
 use cooklang_client::repository::{Collection, RecipeFile};
 use cooklang_client::timers::TimerEntry;
 use cooklang_client::{repository, timers};
-
 /// All state owned by the root [`App`] screen, kept in a single signal
 /// so components receive snapshots and event handlers mutate one place.
 #[derive(Default)]
@@ -63,19 +63,33 @@ impl BrowserState {
     /// remote), otherwise the empty setup screen; a load failure is
     /// surfaced as [`error`](Self::error) instead of panicking.
     fn load() -> Self {
+        let mut state = Self {
+            repository_input: Default::default(),
+            collection: Default::default(),
+            search: Default::default(),
+            selected_recipe: Default::default(),
+            loading: Default::default(),
+            stale: Default::default(),
+            error: Default::default(),
+            update_available: Default::default(),
+            update_checking: Default::default(),
+            list_check_started: Default::default(),
+            refresh_generation: Default::default(),
+        };
+
         match repository::load_saved_collection() {
-            Ok(Some(collection)) => Self {
-                repository_input: collection.url.clone(),
-                collection: Some(collection),
-                stale: true,
-                ..Self::default()
-            },
-            Ok(None) => Self::default(),
-            Err(error) => Self {
-                error: Some(error),
-                ..Self::default()
-            },
+            Ok(Some(collection)) => {
+                state.repository_input = collection.url.clone();
+                state.collection = Some(collection);
+                state.stale = true;
+            }
+            Ok(None) => {}
+            Err(error) => {
+                state.error = Some(error);
+            }
         }
+
+        state
     }
 }
 
@@ -93,6 +107,9 @@ static ACTIVE_TIMERS: GlobalSignal<Vec<TimerEntry>> = Signal::global(load_active
 static TIMER_TICK: GlobalSignal<u64> = Signal::global(|| 0u64);
 /// A timer tapped in a step that has no authored (or usable) duration.
 static TIMER_PROMPT: GlobalSignal<Option<TimerPrompt>> = Signal::global(|| None);
+/// Current quantity display mode for ingredient quantities.
+static QUANTITY_DISPLAY_MODE: GlobalSignal<QuantityDisplayMode> =
+    Signal::global(|| QuantityDisplayMode::Auto);
 
 /// A tapped timer that has no authored (or usable) duration, awaiting
 /// the duration prompt modal ([`TIMER_PROMPT`]).
@@ -414,6 +431,8 @@ pub fn App() -> Element {
                     on_connect: move |_| connect_collection(state),
                 }
             }
+
+            footer { class: "app-footer", "Cooklang {cooklang_client::version::build_info()}" }
         }
 
         if let Some(prompt) = prompt {
@@ -646,7 +665,11 @@ fn RecipeDetail(recipe: Option<RecipeFile>, on_back: EventHandler<MouseEvent>) -
         cook_time,
         total_time,
     } = parsed.map(RecipeSummary::from_recipe).unwrap_or_default();
-    let listed = parsed.map(listed_ingredients).unwrap_or_default();
+    // Get display mode from global signal to pass to listed_ingredients
+    let display_mode = *QUANTITY_DISPLAY_MODE.read();
+    let listed = parsed
+        .map(|recipe| listed_ingredients(recipe, display_mode))
+        .unwrap_or_default();
 
     rsx! {
         button { id: "recipe-back-button", class: "quiet-button back-button", onclick: move |event| on_back.call(event), "‹ Back to recipes" }
@@ -685,11 +708,32 @@ fn RecipeDetail(recipe: Option<RecipeFile>, on_back: EventHandler<MouseEvent>) -
             if let Some(parsed) = parsed {
                 if !listed.is_empty() {
                     section { class: "detail-section ingredients-section",
-                        h3 { "Ingredients" }
+                        div { class: "ingredients-header",
+                            h3 { "Ingredients" }
+                            // Segmented control: all three modes visible, the
+                            // active one highlighted, so the current state and
+                            // the options are unambiguous.
+                            div { class: "quantity-mode-switch", role: "group",
+                                for mode in QuantityDisplayMode::ALL {
+                                    button {
+                                        class: if mode == display_mode { "mode-segment active" } else { "mode-segment" },
+                                        aria_pressed: mode == display_mode,
+                                        onclick: move |_| *QUANTITY_DISPLAY_MODE.write() = mode,
+                                        "{mode.label()}"
+                                    }
+                                }
+                            }
+                        }
                         ul { class: "ingredient-list",
                             for ingredient in &listed {
                                 li {
-                                    span { class: "ingredient-amount", "{ingredient.amount()}" }
+                                    span {
+                                        class: if ingredient.converted { "ingredient-amount ingredient-equivalent" } else { "ingredient-amount" },
+                                        if ingredient.approximate {
+                                            span { class: "ingredient-estimate-marker", title: "Approximate conversion", "≈ " }
+                                        }
+                                        "{ingredient.amount()}"
+                                    }
                                     span { class: "ingredient-name", "{ingredient.name}" }
                                     if let Some(note) = &ingredient.note { span { class: "ingredient-note", "{note}" } }
                                     if ingredient.optional { span { class: "optional-label", "optional" } }

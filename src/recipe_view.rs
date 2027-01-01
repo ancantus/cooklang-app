@@ -14,7 +14,7 @@ use cooklang::{
     metadata::{CooklangValueExt, StdKey},
 };
 
-use crate::repository::RecipeFile;
+use crate::{QuantityDisplayMode, repository::RecipeFile, units::display_quantity_for_mode};
 
 /// Metadata shown on the recipe list and detail views.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -72,37 +72,51 @@ pub fn recipe_summary(recipe: &RecipeFile) -> RecipeSummary {
 /// One row of the ingredients list.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ListedIngredient {
-    /// Structured quantity (amount + unit), `None` when none was authored.
-    pub quantity: Option<Quantity>,
     /// Display name of the ingredient (alias resolved, marker stripped).
     pub name: String,
     /// Authored note in parentheses, if any (e.g. `prepared` in `@egg{}(prepared)`).
     pub note: Option<String>,
     /// Whether the ingredient was marked optional (`?` modifier).
     pub optional: bool,
+    /// Formatted amount for the selected display mode.
+    pub formatted_amount: String,
+    /// Whether the displayed amount is a converted equivalent.
+    pub converted: bool,
+    /// Whether the displayed amount is approximate.
+    pub approximate: bool,
 }
 
 impl ListedIngredient {
     /// Formatted quantity (amount + unit), empty when none was authored.
-    pub fn amount(&self) -> String {
-        self.quantity
-            .as_ref()
-            .map(ToString::to_string)
-            .unwrap_or_default()
+    pub fn amount(&self) -> &str {
+        &self.formatted_amount
     }
 }
 
 /// Ingredients shown in the ingredients list, in authored order.
-pub fn listed_ingredients(recipe: &Recipe) -> Vec<ListedIngredient> {
+pub fn listed_ingredients(
+    recipe: &Recipe,
+    display_mode: QuantityDisplayMode,
+) -> Vec<ListedIngredient> {
     recipe
         .ingredients
         .iter()
         .filter(|ingredient| ingredient.modifiers().should_be_listed())
-        .map(|ingredient| ListedIngredient {
-            quantity: ingredient.quantity.clone(),
-            name: ingredient.display_name().into_owned(),
-            note: ingredient.note.clone(),
-            optional: ingredient.modifiers().is_optional(),
+        .map(|ingredient| {
+            let name = ingredient.display_name().into_owned();
+            let display = ingredient
+                .quantity
+                .as_ref()
+                .map(|quantity| display_quantity_for_mode(quantity, &name, display_mode))
+                .unwrap_or_default();
+            ListedIngredient {
+                name,
+                note: ingredient.note.clone(),
+                optional: ingredient.modifiers().is_optional(),
+                formatted_amount: display.text,
+                converted: display.converted,
+                approximate: display.approximate,
+            }
         })
         .collect()
 }
