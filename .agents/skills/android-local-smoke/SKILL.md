@@ -160,6 +160,7 @@ The test repository is
 | S7 | Disconnect | On the list, tap Disconnect. Screenshot. Relaunch | Connect screen with the repository field. Relaunch stays on the connect screen. | Device step |
 | S8 | Restore saved collection | After S1, relaunch with no smoke properties | Recipe list appears from the saved checkout right away, marked stale until the update check runs. | Implicit in stage 2 launches, screenshot `03-recipe-detail` proves it |
 | S9 | Error state | Connect `ancantus/does-not-exist-smoke-test` from the connect screen | Error notice with a readable message. App stays on the connect screen and stays responsive. | Device step |
+| S10 | Quantity display modes (Auto, Volume, Weight) | Open `recipes/Pumpkin Bread.cook` via `smoke_open`. Screenshot Auto. Snapshot, press **Weight**, screenshot. Fresh snapshot, press **Volume**, screenshot. Fresh snapshot, press **Auto**, screenshot | Auto (default) shows authored amounts. Weight converts volume-authored rows to grams: granulated sugar 260 g, butter 75 g, all-purpose flour 200 g, water 80 g, with converted styling. Unknown-density rows carry the ≈ marker in Weight (ground cinnamon, ground cloves, canned pumpkin). Volume restores the authored cup and spoon amounts for this recipe. Counts without units (eggs) never change. The mode segment highlight follows the last press. | Device step, verified by a full device run. Plural units (`cups`, `lbs`) must convert too; that was a defect the first run caught |
 
 ## Adding a smoke test for a new feature
 
@@ -186,6 +187,9 @@ The test repository is
 - Screenshot tap coordinates from `SETUP.md` are scaled. Prefer
   snapshot references. If you must tap by coordinate from a
   screenshot, multiply by 1.2.
+- A settled diff replaces the snapshot ref frame. References from
+  before a press go stale and the next press fails. Run a fresh
+  `snapshot -i` before every press and use the refs it issues.
 - In the fallback script, typing goes through adb and gets mangled.
   The smoke properties exist so the script never types the URL.
 - Never send system BACK while the keyboard is up in the fallback
