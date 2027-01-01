@@ -84,6 +84,12 @@ impl BrowserState {
             update_checking: Default::default(),
             list_check_started: Default::default(),
             refresh_generation: Default::default(),
+            #[cfg(feature = "smoke")]
+            smoke_connect_started: Default::default(),
+            #[cfg(feature = "smoke")]
+            smoke_open_applied: Default::default(),
+            #[cfg(feature = "smoke")]
+            smoke_search_applied: Default::default(),
         };
 
         match repository::load_saved_collection() {
