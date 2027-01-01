@@ -1,0 +1,19 @@
+# Smoke checklist
+
+The test repository is
+`https://github.com/ancantus/cooklang-recipes`. It is public and holds
+20 `.cook` files under `recipes/`, including `Guacamole.cook` and
+`Slow Cooker Chili.cook`.
+
+| ID | Feature | Steps | Expected on screenshot | Status |
+| --- | --- | --- | --- | --- |
+| S1 | Connect and clone | Fresh install, `smoke_repo` set to the test repository, launch, wait for clone | Recipe list from `ancantus/cooklang-recipes` with 20 recipes, including Guacamole and Slow Cooker Chili. No error banner. | Device step, verified |
+| S2 | Recipe detail | Set `smoke_open` to `recipes/Guacamole.cook`, relaunch | Guacamole detail: title, tags including mexican, servings metadata, ingredient list, method steps. No parse error notice. | Device step, verified |
+| S3 | Search | Set `smoke_search` to `guacamole`, relaunch. Then set it to `mexican`, relaunch | Title search leaves only the matching recipe. Tag search includes Guacamole. List stays usable. | Title search verified. Tag search defined, not yet run |
+| S4 | Back navigation | On the S2 detail screen, send system BACK. Screenshot. Relaunch and send BACK on the list | BACK on detail returns to the list. BACK on the list backgrounds the app. Relaunch restores the list. | Detail return verified. List backgrounding defined, not yet run |
+| S5 | Timers (unit conversion by button press) | Open `recipes/Slow Cooker Chili.cook` via `smoke_open` (quoted setprop handles the spaces). Snapshot, press the `⏱ beef · 8:00` pill. Wait, snapshot and screenshot. Press pause, wait 4 seconds, snapshot and screenshot. Press +1′, snapshot. Press restart, snapshot and screenshot. Press dismiss, snapshot and screenshot | Started: chip in the timer bar counts down from 8:00 and the pill shows the live remaining time. Paused: value frozen across snapshots, button flips to ▶. +1′ while paused adds exactly 60 seconds (7:14 to 8:14 in the verification run). Restart counts down again from the full total including the added minute (9:00). Dismiss removes the chip and the pill returns to idle `8:00`. The detail header also shows the converted metadata total, `Total 480 min` for `time: 8 hours` | Device step, verified by a full device run |
+| S6 | Refresh | On the list, tap Refresh. Screenshot during and after | List reloads with the same recipes. No error banner. | Device step, defined, not yet run |
+| S7 | Disconnect | On the list, tap Disconnect. Screenshot. Relaunch | Connect screen with the repository field. Relaunch stays on the connect screen. | Device step, defined, not yet run |
+| S8 | Restore saved collection | After S1, relaunch with no smoke properties | Recipe list appears from the saved checkout right away, marked stale until the update check runs. | Implicit in stage 2 launches, verified |
+| S9 | Error state | Connect `ancantus/does-not-exist-smoke-test` from the connect screen | Error notice with a readable message. App stays on the connect screen and stays responsive. | Device step, defined, not yet run |
+| S10 | Quantity display modes (Auto, Volume, Weight) | Open `recipes/Pumpkin Bread.cook` via `smoke_open`. Screenshot Auto. Snapshot, press **Weight**, screenshot. Fresh snapshot, press **Volume**, screenshot. Fresh snapshot, press **Auto**, screenshot | Auto (default) shows authored amounts. Weight converts volume-authored rows to grams: granulated sugar 260 g, butter 75 g, all-purpose flour 200 g, water 80 g, with converted styling. Unknown-density rows carry the ≈ marker in Weight (ground cinnamon, ground cloves, canned pumpkin). Volume restores the authored cup and spoon amounts for this recipe. Counts without units (eggs) never change. The mode segment highlight follows the last press. | Device step, verified by a full device run. Plural units (`cups`, `lbs`) must convert too; that was a defect the first run caught |

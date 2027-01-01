@@ -125,12 +125,7 @@ Plain `cargo test`/`cargo check` (default features) additionally compiles the Di
 
 ## Emulator smoke test for agents
 
-Agents verify user-visible changes on the emulator before handoff, using the checklist in `.agents/skills/android-local-smoke/SKILL.md`. The test connects the app to `https://github.com/ancantus/cooklang-recipes` through a debug-only smoke property, walks the recipe list and detail screens, and saves screenshots under `smoke-results/` for the agent to judge. In T3 Code the agent drives the emulator with the device tools in that skill. The standalone fallback runner is:
-
-```sh
-scripts/smoke_test.sh
-scripts/smoke_test.sh --search guacamole
-```
+Agents verify user-visible changes on the emulator before handoff, using the procedure in `.agents/skills/android-local-smoke/SKILL.md` and the checklist in `.agents/skills/android-local-smoke/checklist.md`. The test connects the app to `https://github.com/ancantus/cooklang-recipes` through a debug-only smoke property, walks the recipe list and detail screens, and judges `device_screenshot` images stage by stage. The T3 device tools are required for smoke runs.
 
 Every new feature adds a row to the smoke checklist in the same change.
 

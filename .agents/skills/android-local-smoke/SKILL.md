@@ -6,10 +6,13 @@ description: Run local emulator smoke tests for the Cooklang Android app and rec
 # Android local smoke test
 
 This skill is the local test loop for agents. It runs the app on the
-headless emulator, connects it to the test repository
-`ancantus/cooklang-recipes`, and produces screenshots that the agent
-reads and judges against the checklist below. The point is to catch
-broken features and major regressions before the user does manual QA.
+emulator through the T3 device tools, connects it to the test
+repository `ancantus/cooklang-recipes`, and produces screenshots that
+the agent reads and judges against the checklist in
+[checklist.md](checklist.md). The point is to catch broken features
+and major regressions before the user does manual QA. The T3 device
+tools are required for this skill. There is no fallback route:
+if the device tools are unavailable, stop and tell the user.
 
 ## Rules
 
@@ -17,21 +20,27 @@ broken features and major regressions before the user does manual QA.
   fail per checklist ID, with the screenshots as evidence. If a run
   cannot finish, say which step failed. Never report a pass without
   looking at the screenshots.
-- Every new feature adds or updates a row in the checklist in the same
-  change. No row, not done.
+- Every new feature adds or updates a row in [checklist.md](checklist.md)
+  in the same change. No row, not done.
 - Emulator only. Never run this against a physical phone. Clearing app
   data is allowed on the emulator copy only.
 - The test repository is read-only for this purpose. Connect and
   refresh are fine. Never push to it.
-- Keep screenshots and logs under `smoke-results/<timestamp>/` in the
-  worktree. That folder is gitignored. Name files by stage, for
-  example `02-recipe-list.png`.
+- Look at the screen with `device_screenshot` at each stage. T3 Code
+  returns the PNG to you directly, so judging needs no saved files.
+  When you want a durable evidence file for the report, save one with
+  the bound command's screenshot subcommand under
+  `smoke-results/<timestamp>/` in the worktree. That folder is
+  gitignored. Name files by stage, for example `02-recipe-list.png`.
 
-## How to run in T3 Code
+## How to run
 
-Use the T3 device tools when they are available. They boot the
-emulator into the user's Device panel and give exact taps and text
-entry through accessibility references.
+Use the T3 device tools. They boot the emulator into the user's
+Device panel and give exact taps and text entry through accessibility
+references. If `device_list` fails or does not list the
+`Cooklang_API_35` emulator, stop at once and tell the user the device
+tools are unavailable. Do not improvise another way to drive the
+emulator.
 
 1. Host logic tests first:
 
@@ -55,13 +64,12 @@ entry through accessibility references.
    Artifact:
    `target/dx/cooklang-client-android/debug/android/app/app/build/outputs/apk/debug/app-debug.apk`
 
-3. Call `device_list`. If it fails with device access turned off, the
-   user must enable **Device hub** and **Agent device access** in
-   Settings > Integrations > Devices, then start a new session. If it
-   works, call `device_open` for the `Cooklang_API_35` device on the
-   local host. `device_open` returns the bound `agent-device` command
-   for this session. Use that exact path for every launch, tap, text
-   entry, back action, and CLI screenshot.
+3. Call `device_list`, then `device_open` for the `Cooklang_API_35`
+   device on the local host. `device_open` returns the bound
+   `agent-device` command for this session. Use that exact path for
+   every launch, tap, text entry, and back action. Use
+   `device_screenshot` to look at the screen, and the bound command's
+   screenshot subcommand only when you want a saved evidence file.
 
 4. Install the APK with the bound command, then set up the run state
    with adb. adb is fine for install and test setup:
@@ -83,44 +91,27 @@ entry through accessibility references.
 
    Wait about 12 seconds after first launch. Dismiss a System UI ANR
    dialog with the bound command's alert handling if one appears.
-   Screenshot the recipe list. Then set
+   Look at the recipe list with `device_screenshot`. Then set
    `debug.cooklang.smoke_open` to `recipes/Guacamole.cook`, relaunch
-   with `open ... --relaunch`, and screenshot the detail screen. Send
-   system back with the bound command and screenshot the list again.
+   with `open ... --relaunch`, and look at the detail screen. Send
+   system back with the bound command and look at the list again.
    For search, clear `smoke_open`, set `debug.cooklang.smoke_search`,
-   relaunch, and screenshot.
+   relaunch, and look again. Save an evidence PNG with the bound
+   command's screenshot subcommand whenever the report needs a file.
 
-6. Read every screenshot. Judge each checklist ID below. Clear the
-   smoke properties when done:
+6. Judge each checklist ID from what you saw. Clear the smoke
+   properties when done. Pass each setprop call as one quoted shell
+   string, or an empty value is dropped and setprop rejects the call:
 
    ```sh
-   adb -s <serial> shell setprop debug.cooklang.smoke_repo ""
-   adb -s <serial> shell setprop debug.cooklang.smoke_open ""
-   adb -s <serial> shell setprop debug.cooklang.smoke_search ""
+   adb -s <serial> shell "setprop debug.cooklang.smoke_repo ''"
+   adb -s <serial> shell "setprop debug.cooklang.smoke_open ''"
+   adb -s <serial> shell "setprop debug.cooklang.smoke_search ''"
    ```
 
 Prefer snapshot references over coordinates:
 `<agent-device> snapshot -i` lists tappable elements. Use coordinates
 only when a snapshot has no usable reference.
-
-## Fallback: standalone script
-
-When device tools are unavailable in a session, use
-`scripts/smoke_test.sh` from the project root. It reuses or boots the
-headless emulator, builds, installs, clears emulator app data, sets
-the smoke properties, launches each stage, and saves screenshots to
-`smoke-results/<timestamp>/`. It also clears the properties on exit.
-
-```sh
-scripts/smoke_test.sh                  # connect, list, open Guacamole, back
-scripts/smoke_test.sh --search guacamole
-scripts/smoke_test.sh --skip-build     # reuse the last APK
-scripts/smoke_test.sh --shutdown       # stop the emulator at the end
-```
-
-The script fails on its own steps (boot, build, install, clone not
-landing in app data). The pass or fail verdict on the UI is still
-yours, from the screenshots.
 
 ## Debug smoke properties
 
@@ -144,32 +135,17 @@ repository feature exists, that property is reserved, not implemented.
 
 ## Smoke checklist
 
-The test repository is
-`https://github.com/ancantus/cooklang-recipes`. It is public and holds
-20 `.cook` files under `recipes/`, including `Guacamole.cook` and
-`Slow Cooker Chili.cook`.
-
-| ID | Feature | Steps | Expected on screenshot | Status |
-| --- | --- | --- | --- | --- |
-| S1 | Connect and clone | Fresh install, `smoke_repo` set to the test repository, launch, wait for clone | Recipe list from `ancantus/cooklang-recipes` with 20 recipes, including Guacamole and Slow Cooker Chili. No error banner. | Script stage 1, device stage 1 |
-| S2 | Recipe detail | Set `smoke_open` to `recipes/Guacamole.cook`, relaunch | Guacamole detail: title, tags including mexican, servings metadata, ingredient list, method steps. No parse error notice. | Script stage 2, device stage 2 |
-| S3 | Search | Set `smoke_search` to `guacamole`, relaunch. Then set it to `mexican`, relaunch | Title search leaves only the matching recipe. Tag search includes Guacamole. List stays usable. | Script stage 3 for title, device step for tag |
-| S4 | Back navigation | On the S2 detail screen, send system BACK. Screenshot. Relaunch and send BACK on the list | BACK on detail returns to the list. BACK on the list backgrounds the app. Relaunch restores the list. | Script stage 2b covers detail, device step covers list |
-| S5 | Timers (unit conversion by button press) | Open `recipes/Slow Cooker Chili.cook` via `smoke_open` (quoted setprop handles the spaces). Snapshot, press the `⏱ beef · 8:00` pill. Wait, snapshot and screenshot. Press pause, wait 4 seconds, snapshot and screenshot. Press +1′, snapshot. Press restart, snapshot and screenshot. Press dismiss, snapshot and screenshot | Started: chip in the timer bar counts down from 8:00 and the pill shows the live remaining time. Paused: value frozen across snapshots, button flips to ▶. +1′ while paused adds exactly 60 seconds (7:14 to 8:14 in the verification run). Restart counts down again from the full total including the added minute (9:00). Dismiss removes the chip and the pill returns to idle `8:00`. The detail header also shows the converted metadata total, `Total 480 min` for `time: 8 hours` | Device step, verified by a full device run |
-| S6 | Refresh | On the list, tap Refresh. Screenshot during and after | List reloads with the same recipes. No error banner. | Device step |
-| S7 | Disconnect | On the list, tap Disconnect. Screenshot. Relaunch | Connect screen with the repository field. Relaunch stays on the connect screen. | Device step |
-| S8 | Restore saved collection | After S1, relaunch with no smoke properties | Recipe list appears from the saved checkout right away, marked stale until the update check runs. | Implicit in stage 2 launches, screenshot `03-recipe-detail` proves it |
-| S9 | Error state | Connect `ancantus/does-not-exist-smoke-test` from the connect screen | Error notice with a readable message. App stays on the connect screen and stays responsive. | Device step |
-| S10 | Quantity display modes (Auto, Volume, Weight) | Open `recipes/Pumpkin Bread.cook` via `smoke_open`. Screenshot Auto. Snapshot, press **Weight**, screenshot. Fresh snapshot, press **Volume**, screenshot. Fresh snapshot, press **Auto**, screenshot | Auto (default) shows authored amounts. Weight converts volume-authored rows to grams: granulated sugar 260 g, butter 75 g, all-purpose flour 200 g, water 80 g, with converted styling. Unknown-density rows carry the ≈ marker in Weight (ground cinnamon, ground cloves, canned pumpkin). Volume restores the authored cup and spoon amounts for this recipe. Counts without units (eggs) never change. The mode segment highlight follows the last press. | Device step, verified by a full device run. Plural units (`cups`, `lbs`) must convert too; that was a defect the first run caught |
+The checklist lives in [checklist.md](checklist.md). Read it before a
+run, judge each ID against it, and add new rows there.
 
 ## Adding a smoke test for a new feature
 
-1. Add a row to the checklist above in the same change as the feature.
+1. Add a row to [checklist.md](checklist.md) in the same change as the feature.
    Give it the next S number. Write steps a fresh agent can follow and
    the exact visible result that counts as pass.
-2. Add automation where it fits: a script stage in
-   `scripts/smoke_test.sh`, a new smoke property, or a device step
-   using snapshot references. Note the mechanism in the Status column.
+2. Add automation where it fits: a new smoke property, or a device
+   step using snapshot references. Note the mechanism in the Status
+   column.
 3. Run the new step plus S1 to S4. Report results per ID with
    screenshot paths.
 
@@ -190,8 +166,7 @@ The test repository is
 - A settled diff replaces the snapshot ref frame. References from
   before a press go stale and the next press fails. Run a fresh
   `snapshot -i` before every press and use the refs it issues.
-- In the fallback script, typing goes through adb and gets mangled.
-  The smoke properties exist so the script never types the URL.
-- Never send system BACK while the keyboard is up in the fallback
-  flow. The script only sends BACK on the detail screen, where no
-  keyboard is open.
+- The smoke properties exist so a run never types the repository URL
+  into the WebView.
+- Never send system BACK while the keyboard is up. Send BACK on the
+  detail screen, where no keyboard is open.

@@ -385,7 +385,7 @@ fn announce_finished_timer(chimes: usize) {
 }
 
 /// Read one debug smoke property (for example
-/// `debug.cooklang.smoke_repo`). `scripts/smoke_test.sh` sets these with
+/// `debug.cooklang.smoke_repo`). A smoke run sets these with
 /// `adb shell setprop` before launching the app on the emulator. The
 /// namespace is also where a future smoke run injects test auth. Only
 /// compiled with the `smoke` feature: normal and release builds never
